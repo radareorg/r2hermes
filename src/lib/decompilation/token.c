@@ -70,6 +70,16 @@ HbcToken *hbc_token_new_raw(const char *text) {
 	return (HbcToken *)rt;
 }
 
+HbcToken *hbc_token_new_array_literal(u32 count, u32 offset) {
+	HbcArrayLiteralToken *t = (HbcArrayLiteralToken *)alloc_token (HBC_TOKEN_TYPE_ARRAY_LITERAL, sizeof (HbcArrayLiteralToken) - sizeof (HbcToken));
+	if (!t) {
+		return NULL;
+	}
+	t->count = count;
+	t->offset = offset;
+	return (HbcToken *)t;
+}
+
 HbcToken *hbc_token_new_left_hand_reg(int reg_num) {
 	HbcLeftHandRegToken *t = (HbcLeftHandRegToken *)alloc_token (HBC_TOKEN_TYPE_LEFT_HAND_REG, sizeof (HbcLeftHandRegToken) - sizeof (HbcToken));
 	if (!t) {

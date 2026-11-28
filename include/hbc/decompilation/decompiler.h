@@ -10,6 +10,7 @@
 #include <hbc/decompilation/literals.h>
 #include <hbc/decompilation/token.h>
 #include <r_vec.h>
+#include <sdb/ht_uu.h>
 
 /* Forward declaration */
 struct Environment;
@@ -165,6 +166,16 @@ struct DecompiledFunctionBody {
 	ParsedInstructionList instructions;
 };
 
+typedef struct {
+	size_t position;
+	size_t length;
+	u32 offset;
+	u32 count;
+	bool shared;
+} ArrayLiteralUse;
+
+R_VEC_TYPE(RVecArrayLiteralUse, ArrayLiteralUse)
+
 /* Main decompiler state */
 typedef struct HermesDecompiler {
 	char *input_file;
@@ -183,6 +194,10 @@ typedef struct HermesDecompiler {
 	bool truncation_marker_emitted; /* Sticky flag: the truncation comment was already written */
 	HBCDecompOptions options;
 	LiteralsPrettyPolicy literal_policy;
+	HtUU *array_uses;
+	RVecArrayLiteralUse first_array_uses;
+	size_t replaced_array_bytes;
+	RStrBuf array_definitions;
 	RStrBuf output;
 } HermesDecompiler;
 

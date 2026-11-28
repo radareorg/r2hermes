@@ -161,6 +161,11 @@ e r2hermes.skip_pass3=false  # For-in loop parsing
 e r2hermes.skip_pass4=false  # Closure variable naming
 ```
 
+When a large buffered array is used repeatedly, whole-bundle decompilation emits
+one definition per pool offset and element count. Each use calls a generated
+function that creates a fresh array. Single-function decompilation keeps the
+literal at its use site.
+
 ## Dependencies
 
 - C11 compiler (gcc, clang)

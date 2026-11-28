@@ -860,20 +860,9 @@ Result _hbc_translate_instruction_to_tokens(const ParsedInstruction *insn_c, Hbc
 		}
 	case OP_NewArrayWithBuffer:
 	case OP_NewArrayWithBufferLong:
-		{
-			RETURN_IF_ERROR (add (out, reg_l_safe (insn_c, 0)));
-			RETURN_IF_ERROR (add (out, hbc_token_new_assignment ()));
-			RStrBuf sb;
-			r_strbuf_init (&sb);
-			Result r = _hbc_format_array_literal (insn->hbc_reader, insn->arg3, insn->arg4, &sb, policy, suppress_comments);
-			HbcToken *t = hbc_token_new_raw (r.code == RESULT_SUCCESS? R_STRBUF_SAFEGET (&sb): "[ /*array*/ ]");
-			r_strbuf_fini (&sb);
-			if (!t) {
-				return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "oom");
-			}
-			RETURN_IF_ERROR (add (out, t));
-			break;
-		}
+		RETURN_IF_ERROR (add (out, reg_l_safe (insn_c, 0)));
+		RETURN_IF_ERROR (add (out, hbc_token_new_assignment ()));
+		return add (out, hbc_token_new_array_literal (insn->arg3, insn->arg4));
 	case OP_Call1:
 		return emit_call_fixed (out, insn_c, 3); /* dest, callee, arg1 */
 	case OP_Call2:

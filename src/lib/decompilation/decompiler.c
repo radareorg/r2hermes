@@ -14,6 +14,9 @@
 #include <hbc/decompilation/literals.h>
 #include "../hbc_internal.h"
 
+#define ARRAY_LITERAL_NAME "$hbc_array_%08x_%u"
+#define ARRAY_LITERAL_MIN_POOL_BYTES 128
+
 /* Ensure that the function's bytecode buffer is loaded into memory. */
 /**
  * Load bytecode for a function using the state.
@@ -767,7 +770,11 @@ Result _hbc_decompiler_init(HermesDecompiler *decompiler) {
 	decompiler->options.pretty_literals = true;
 	decompiler->options.suppress_comments = false;
 	decompiler->literal_policy = LITERALS_PRETTY_ALWAYS;
+	decompiler->array_uses = NULL;
+	RVecArrayLiteralUse_init (&decompiler->first_array_uses);
+	decompiler->replaced_array_bytes = 0;
 
+	r_strbuf_init (&decompiler->array_definitions);
 	r_strbuf_init (&decompiler->output);
 
 	return SUCCESS_RESULT ();
@@ -800,6 +807,9 @@ Result _hbc_decompiler_cleanup(HermesDecompiler *decompiler) {
 	decompiler->function_in_progress = NULL;
 	/* The hbc state may be owned by the caller; never freed here */
 	decompiler->hbc = NULL;
+	ht_uu_free (decompiler->array_uses);
+	RVecArrayLiteralUse_fini (&decompiler->first_array_uses);
+	r_strbuf_fini (&decompiler->array_definitions);
 	r_strbuf_fini (&decompiler->output);
 	return SUCCESS_RESULT ();
 }
@@ -867,10 +877,33 @@ Result _hbc_decompile_file(const char *input_file, const char *output_file, Lite
 	return SUCCESS_RESULT ();
 }
 
+static Result flush_decompiled_output(HermesDecompiler *dec, RStrBuf *out, size_t header_length) {
+	const char *text = R_STRBUF_SAFEGET (&dec->output);
+	if (!r_strbuf_length (&dec->array_definitions)) {
+		return HBC_TO_RESULT (r_strbuf_append (out, text));
+	}
+	RETURN_IF_ERROR (r_strbuf_append_n (out, text, header_length));
+	RETURN_IF_ERROR (r_strbuf_append (out, R_STRBUF_SAFEGET (&dec->array_definitions)));
+	RETURN_IF_ERROR (r_strbuf_append (out, "\n"));
+	/* First uses are recorded in output order. Replace shared literals in a
+	 * single pass so later statement positions stay valid during decompilation. */
+	size_t pos = header_length;
+	ArrayLiteralUse *use;
+	R_VEC_FOREACH (&dec->first_array_uses, use) {
+		if (use->shared) {
+			RETURN_IF_ERROR (r_strbuf_append_n (out, text + pos, use->position - pos));
+			RETURN_IF_ERROR (r_strbuf_appendf (out, ARRAY_LITERAL_NAME "()", use->offset, use->count));
+			pos = use->position + use->length;
+		}
+	}
+	return HBC_TO_RESULT (r_strbuf_append (out, text + pos));
+}
+
 /* Shared tail for the public decompile entry points: run one function
  *(single) or all of them, flush dec->output into out and cleanup dec. */
 static Result decompile_emit(HermesDecompiler *dec, u32 func_count, u32 version, bool single, u32 fid, RStrBuf *out) {
 	Result r = SUCCESS_RESULT ();
+	size_t header_length = 0;
 	if (single) {
 		if (fid >= func_count) {
 			r = ERROR_RESULT (RESULT_ERROR_INVALID_ARGUMENT, "Function ID out of range");
@@ -888,6 +921,7 @@ static Result decompile_emit(HermesDecompiler *dec, u32 func_count, u32 version,
 		}
 		if (r.code == RESULT_SUCCESS && !dec->options.suppress_comments) {
 			r = HBC_TO_RESULT (r_strbuf_appendf (&dec->output, "// Decompiled Hermes bytecode\n// Version: %u\n\n", version));
+			header_length = r_strbuf_length (&dec->output);
 		}
 		for (u32 i = 0; r.code == RESULT_SUCCESS && i < func_count && !dec->output_truncated; i++) {
 			if (dec->decompiled_functions[i]) {
@@ -906,7 +940,7 @@ static Result decompile_emit(HermesDecompiler *dec, u32 func_count, u32 version,
 		}
 	}
 	if (r.code == RESULT_SUCCESS) {
-		r = HBC_TO_RESULT (r_strbuf_append (out, R_STRBUF_SAFEGET (&dec->output)));
+		r = flush_decompiled_output (dec, out, header_length);
 	}
 	_hbc_decompiler_cleanup (dec);
 	return r;
@@ -1829,8 +1863,54 @@ static Result append_condition_tokens(RStrBuf *out, HbcToken *cond, bool invert)
 	return SUCCESS_RESULT ();
 }
 
+static Result emit_array_literal(HermesDecompiler *state, RStrBuf *out, const HbcArrayLiteralToken *array) {
+	u64 key = ((u64)array->count << 32) | array->offset;
+	u64 index = state->array_uses? ht_uu_find (state->array_uses, key, NULL): 0;
+	if (index) {
+		ArrayLiteralUse *first = RVecArrayLiteralUse_at (&state->first_array_uses, index - 1);
+		if (!first->shared) {
+			/* A factory preserves the fresh array allocation at each use. */
+			char name[sizeof ("$hbc_array_00000000_4294967295")];
+			int name_length = snprintf (name, sizeof (name), ARRAY_LITERAL_NAME, first->offset, first->count);
+			RStrBuf *defs = &state->array_definitions;
+			size_t start = r_strbuf_length (defs);
+			if (!r_strbuf_appendf (defs, "const %s = () => ", name) ||
+				!r_strbuf_append_n (defs, R_STRBUF_SAFEGET (out) + first->position, first->length) ||
+				!r_strbuf_append (defs, ";\n")) {
+				defs->len = start;
+				r_strbuf_get (defs)[start] = '\0';
+				return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "shared array definition");
+			}
+			first->shared = true;
+			state->replaced_array_bytes += first->length - (size_t)name_length - 2; /* () */
+		}
+		return HBC_TO_RESULT (r_strbuf_appendf (out, ARRAY_LITERAL_NAME "()", array->offset, array->count));
+	}
+
+	size_t start = r_strbuf_length (out);
+	RETURN_IF_ERROR (_hbc_format_array_literal (state->hbc_reader, array->count, array->offset, out, state->literal_policy, state->options.suppress_comments));
+	size_t length = r_strbuf_length (out) - start;
+	/* Keep small literals inline. Measure text size to catch arrays with long
+	 * string entries. Single-function output stays self-contained. */
+	if (!state->decompiled_functions || length < ARRAY_LITERAL_MIN_POOL_BYTES) {
+		return SUCCESS_RESULT ();
+	}
+	if (!state->array_uses) {
+		state->array_uses = ht_uu_new0 ();
+		if (!state->array_uses) {
+			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "shared array lookup");
+		}
+	}
+	ArrayLiteralUse *first = RVecArrayLiteralUse_emplace_back (&state->first_array_uses);
+	if (!first) {
+		return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "shared array use");
+	}
+	*first = (ArrayLiteralUse){ .position = start, .length = length, .offset = array->offset, .count = array->count };
+	return HBC_TO_RESULT (ht_uu_insert (state->array_uses, key, RVecArrayLiteralUse_length (&state->first_array_uses)));
+}
+
 /* Emit one token, preceded by a space when the token pair requires it */
-static Result append_token_spaced(RStrBuf *out, HbcToken *t, bool first, HbcTokenType prev) {
+static Result append_token_spaced(HermesDecompiler *state, RStrBuf *out, HbcToken *t, bool first, HbcTokenType prev) {
 	bool needs_space = !first && token_needs_space (prev, t->type);
 	/* Don't double up: many raw tokens already carry their own padding (`(`,
 	 * `, `, or operator patterns like ` >>> `), so skip the inserted space when
@@ -1852,13 +1932,16 @@ static Result append_token_spaced(RStrBuf *out, HbcToken *t, bool first, HbcToke
 	if (needs_space) {
 		RETURN_IF_ERROR (r_strbuf_appendf (out, "%c", ' '));
 	}
+	if (t->type == HBC_TOKEN_TYPE_ARRAY_LITERAL) {
+		return emit_array_literal (state, out, (HbcArrayLiteralToken *)t);
+	}
 	return _hbc_token_to_string (t, out);
 }
 
-static Result append_plain_tokens(RStrBuf *out, HbcToken *tok) {
+static Result append_plain_tokens(HermesDecompiler *state, RStrBuf *out, HbcToken *tok) {
 	HbcTokenType prev_type = (HbcTokenType) (-1);
 	for (HbcToken *t = tok; t; t = t->next) {
-		RETURN_IF_ERROR (append_token_spaced (out, t, t == tok, prev_type));
+		RETURN_IF_ERROR (append_token_spaced (state, out, t, t == tok, prev_type));
 		prev_type = t->type;
 	}
 	return SUCCESS_RESULT ();
@@ -2522,7 +2605,7 @@ static bool classify_single_rhs(const HbcToken *rhs, int *input_reg, bool *is_ge
 	if (!rhs || rhs->next) {
 		return false;
 	}
-	if (rhs->type == HBC_TOKEN_TYPE_FUNCTION_TABLE_INDEX) {
+	if (rhs->type == HBC_TOKEN_TYPE_FUNCTION_TABLE_INDEX || rhs->type == HBC_TOKEN_TYPE_ARRAY_LITERAL) {
 		return true;
 	}
 	if (rhs->type == HBC_TOKEN_TYPE_RIGHT_HAND_REG) {
@@ -2585,6 +2668,7 @@ static bool stmt_is_simple(const HbcToken *head) {
 		case HBC_TOKEN_TYPE_RETURN_DIRECTIVE:
 		case HBC_TOKEN_TYPE_THROW_DIRECTIVE:
 		case HBC_TOKEN_TYPE_FUNCTION_TABLE_INDEX:
+		case HBC_TOKEN_TYPE_ARRAY_LITERAL:
 			break;
 		default:
 			return false;
@@ -2966,7 +3050,8 @@ Result _hbc_output_code(HermesDecompiler *state, DecompiledFunctionBody *functio
 	for (HbcTokenString *si_iter = R_VEC_START_ITER (&function_body->statements); si_iter != R_VEC_END_ITER (&function_body->statements); si_iter++) {
 		size_t si = (size_t) (si_iter - R_VEC_START_ITER (&function_body->statements));
 		/* Stop when budget exhausted or earlier phase (pass2) flagged it. */
-		if (state->output_truncated || (state->options.max_output_bytes > 0 && r_strbuf_length (out) >= (size_t)state->options.max_output_bytes)) {
+		size_t output_size = r_strbuf_length (out) - state->replaced_array_bytes + r_strbuf_length (&state->array_definitions);
+		if (state->output_truncated || (state->options.max_output_bytes > 0 && output_size >= (size_t)state->options.max_output_bytes)) {
 			state->output_truncated = true;
 			if (!state->truncation_marker_emitted) {
 				state->truncation_marker_emitted = true;
@@ -3155,7 +3240,7 @@ Result _hbc_output_code(HermesDecompiler *state, DecompiledFunctionBody *functio
 				RETURN_IF_ERROR (r_strbuf_append (out, "yield"));
 				if (ret->head->next) {
 					RETURN_IF_ERROR (r_strbuf_appendf (out, "%c", ' '));
-					RETURN_IF_ERROR (append_plain_tokens (out, ret->head->next));
+					RETURN_IF_ERROR (append_plain_tokens (state, out, ret->head->next));
 				}
 				si = ret_si;
 				emitted_statement = true;
@@ -3330,7 +3415,7 @@ Result _hbc_output_code(HermesDecompiler *state, DecompiledFunctionBody *functio
 						continue;
 					}
 				}
-				RETURN_IF_ERROR (append_token_spaced (out, t, first_tok, prev_type));
+				RETURN_IF_ERROR (append_token_spaced (state, out, t, first_tok, prev_type));
 				first_tok = false;
 				prev_type = t->type;
 				tail_inline_closure = false;

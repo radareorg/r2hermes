@@ -36,7 +36,8 @@ typedef enum {
 	HBC_TOKEN_TYPE_RESUME_GENERATOR,
 	HBC_TOKEN_TYPE_SAVE_GENERATOR,
 	HBC_TOKEN_TYPE_START_GENERATOR,
-	HBC_TOKEN_TYPE_CATCH_BLOCK_START
+	HBC_TOKEN_TYPE_CATCH_BLOCK_START,
+	HBC_TOKEN_TYPE_ARRAY_LITERAL
 } HbcTokenType;
 
 /* Base token structure */
@@ -50,6 +51,12 @@ typedef struct {
 	HbcToken base;
 	char *text;
 } HbcRawToken;
+
+typedef struct {
+	HbcToken base;
+	u32 count;
+	u32 offset;
+} HbcArrayLiteralToken;
 
 /* Register token (left-hand side) */
 typedef struct {
@@ -218,6 +225,7 @@ void _hbc_token_string_cleanup(HbcTokenString *token_string);
 
 /* HbcToken creation functions */
 HbcToken *hbc_token_new_raw(const char *text);
+HbcToken *hbc_token_new_array_literal(u32 count, u32 offset);
 HbcToken *hbc_token_new_left_hand_reg(int reg_num);
 HbcToken *hbc_token_new_right_hand_reg(int reg_num);
 HbcToken *hbc_token_new_assignment(void);

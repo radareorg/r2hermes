@@ -253,10 +253,66 @@ static int test_literal_addresses(void) {
 	return 0;
 }
 
+static int test_decompile_shared_arrays(void) {
+	/* HBC v96: short and long constructors share the same pool offset.
+	 * The same offset also supplies shorter prefixes. */
+	u8 short_code[] = { 5, 0, 32, 0, 32, 0, 0, 0, 92, 0 };
+	u8 long_code[] = { 6, 0, 32, 0, 32, 0, 0, 0, 0, 0, 92, 0 };
+	u8 prefix_code[] = { 5, 0, 31, 0, 31, 0, 0, 0, 92, 0 };
+	u8 single_code[] = { 5, 0, 30, 0, 30, 0, 0, 0, 92, 0 };
+	u8 small_code[] = { 5, 0, 2, 0, 2, 0, 0, 0, 92, 0 };
+	FunctionHeader functions[] = {
+		{ .offset = 0x100, .frameSize = 1, .bytecode = short_code, .bytecodeSizeInBytes = sizeof (short_code) },
+		{ .offset = 0x110, .frameSize = 1, .bytecode = prefix_code, .bytecodeSizeInBytes = sizeof (prefix_code) },
+		{ .offset = 0x120, .frameSize = 1, .bytecode = prefix_code, .bytecodeSizeInBytes = sizeof (prefix_code) },
+		{ .offset = 0x130, .frameSize = 1, .bytecode = long_code, .bytecodeSizeInBytes = sizeof (long_code) },
+		{ .offset = 0x140, .frameSize = 1, .bytecode = single_code, .bytecodeSizeInBytes = sizeof (single_code) },
+		{ .offset = 0x150, .frameSize = 1, .bytecode = small_code, .bytecodeSizeInBytes = sizeof (small_code) },
+	};
+	u8 pool[2 + 32 * sizeof (u32)] = { 0xf0, 32 };
+	for (u32 i = 0; i < 32; i++) {
+		r_write_le32 (pool + 2 + i * sizeof (u32), 1000000000 + i);
+	}
+	HBC hbc = {
+		.reader = {
+			.header = { .version = 96, .functionCount = R_ARRAY_SIZE (functions), .arrayBufferSize = sizeof (pool) },
+			.function_headers = functions,
+			.arrays = pool,
+		},
+	};
+	HBCDecompOptions opts = { 0 };
+	char *out = NULL;
+	CHECK (hbc_decomp_all (&hbc, opts, &out).code == RESULT_SUCCESS);
+	const char *definition = strstr (out, "const $hbc_array_00000000_32 = () => [1000000000,");
+	const char *last_value = strstr (out, "1000000031");
+	CHECK (definition && last_value && !strstr (last_value + 1, "1000000031"));
+	const char *first_use = strstr (definition, "return $hbc_array_00000000_32();");
+	CHECK (first_use && strstr (first_use + 1, "return $hbc_array_00000000_32();"));
+	CHECK (strstr (out, "const $hbc_array_00000000_31 = () => [1000000000,"));
+	CHECK (strstr (first_use, "return $hbc_array_00000000_31();"));
+	CHECK (!strstr (out, "$hbc_array_00000000_30"));
+	CHECK (strstr (out, "1000000029];"));
+	CHECK (strstr (out, "return [1000000000, 1000000001];"));
+	free (out);
+
+	opts.pretty_literals = true;
+	opts.suppress_comments = true;
+	CHECK (hbc_decomp_all (&hbc, opts, &out).code == RESULT_SUCCESS);
+	CHECK (strstr (out, "const $hbc_array_00000000_31 = () => [\n") == out);
+	CHECK (strstr (out, "return $hbc_array_00000000_32();"));
+	free (out);
+
+	CHECK (hbc_decomp_fn (&hbc, 3, opts, &out).code == RESULT_SUCCESS);
+	CHECK (strstr (out, "return [\n  1000000000,"));
+	CHECK (strstr (out, "1000000031\n];"));
+	free (out);
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	const char *root = argc > 1? argv[1]: ".";
 	if (test_small_debug_info (root) || test_empty_debug_info (root) || test_exception_handlers (root) || test_opcode_operand_meanings () || test_function_bytecode_bounds (root) || test_decode_rejects_bad_overflow_string_index () || test_literal_addresses ()) {
 		return 1;
 	}
-	return 0;
+	return test_decompile_shared_arrays ();
 }
