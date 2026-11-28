@@ -1034,28 +1034,31 @@ Result _hbc_reader_read_arrays(HBCReader *reader) {
 		}
 	}
 
-	if (reader->header.version >= 97 && reader->header.objShapeTableCount > 0) {
-		Result shape_align_result = align_over_padding (reader->file_buffer, 4);
-		if (shape_align_result.code != RESULT_SUCCESS) {
-			fprintf (stderr, "Error aligning buffer for object shapes: %s\n", shape_align_result.error_message);
-			reader->header.objShapeTableCount = 0;
-		} else {
-			size_t shape_table_size = 0;
-			if (require_counted_table (reader, reader->header.objShapeTableCount, sizeof (ShapeTableEntry), &shape_table_size, "Object shape table is out of bounds").code != RESULT_SUCCESS) {
-				fprintf (stderr, "Warning: Not enough data for object shape table (need %zu bytes)\n", shape_table_size);
+	if (reader->header.version >= 97) {
+		if (reader->header.objShapeTableCount > 0) {
+			Result shape_align_result = align_over_padding (reader->file_buffer, 4);
+			if (shape_align_result.code != RESULT_SUCCESS) {
+				fprintf (stderr, "Error aligning buffer for object shapes: %s\n", shape_align_result.error_message);
 				reader->header.objShapeTableCount = 0;
 			} else {
-				reader->object_shapes = (ShapeTableEntry *)calloc (reader->header.objShapeTableCount, sizeof (ShapeTableEntry));
-				if (!reader->object_shapes) {
-					return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate object shape table");
+				size_t shape_table_size = 0;
+				if (require_counted_table (reader, reader->header.objShapeTableCount, sizeof (ShapeTableEntry), &shape_table_size, "Object shape table is out of bounds").code != RESULT_SUCCESS) {
+					fprintf (stderr, "Warning: Not enough data for object shape table (need %zu bytes)\n", shape_table_size);
+					reader->header.objShapeTableCount = 0;
+				} else {
+					reader->object_shapes = (ShapeTableEntry *)calloc (reader->header.objShapeTableCount, sizeof (ShapeTableEntry));
+					if (!reader->object_shapes) {
+						return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate object shape table");
+					}
+					for (u32 i = 0; i < reader->header.objShapeTableCount; i++) {
+						reader->object_shapes[i].key_buffer_offset = r_buf_read_le32 (reader->file_buffer);
+						reader->object_shapes[i].prop_count = r_buf_read_le32 (reader->file_buffer);
+					}
+					reader->object_shape_count = reader->header.objShapeTableCount;
 				}
-				for (u32 i = 0; i < reader->header.objShapeTableCount; i++) {
-					reader->object_shapes[i].key_buffer_offset = r_buf_read_le32 (reader->file_buffer);
-					reader->object_shapes[i].prop_count = r_buf_read_le32 (reader->file_buffer);
-				}
-				reader->object_shape_count = reader->header.objShapeTableCount;
 			}
 		}
+		/* Arrays and object values share the literal buffer even without shapes. */
 		reader->literal_values = reader->arrays;
 		reader->object_values = reader->arrays;
 		reader->object_values_paddr = reader->arrays_paddr;

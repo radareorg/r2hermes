@@ -1,7 +1,8 @@
-NAME=hbc v99 header with numStringSwitchImms
+NAME=hbc v99 header with numStringSwitchImms and function source
 FILE=bins/hbc/v99-string-switch.hbc
 CMDS=<<EOF
 ih~objShapeTableCount,numStringSwitchImms,segmentID,cjsModuleCount,functionSourceCount,debugInfoOffset,flags
+isq~show_source
 EOF
 EXPECT=<<EOF
 0x00000058 0x00000058 0x00000000 objShapeTableCount
@@ -11,6 +12,7 @@ EXPECT=<<EOF
 0x00000068 0x00000068 0x00000001 functionSourceCount
 0x0000006c 0x0000006c 0x000004c0 debugInfoOffset
 0x00000070 0x00000070 0x00000000 flags
+0x10000464 12 function_shown_a____show_source___return_a__1___shown_0x00000464
 EOF
 RUN
 
@@ -72,10 +74,11 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=hbc v98 header with numStringSwitchImms
+NAME=hbc v98 header with numStringSwitchImms and function source
 FILE=bins/hbc/v98-string-switch.hbc
 CMDS=<<EOF
 ih~objShapeTableCount,numStringSwitchImms,segmentID,cjsModuleCount,functionSourceCount,debugInfoOffset,flags
+isq~show_source
 EOF
 EXPECT=<<EOF
 0x00000058 0x00000058 0x00000000 objShapeTableCount
@@ -85,6 +88,7 @@ EXPECT=<<EOF
 0x00000068 0x00000068 0x00000001 functionSourceCount
 0x0000006c 0x0000006c 0x000004c8 debugInfoOffset
 0x00000070 0x00000070 0x00000000 flags
+0x10000464 12 function_shown_a____show_source___return_a__1___shown_0x00000464
 EOF
 RUN
 
