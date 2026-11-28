@@ -648,7 +648,6 @@ static void cmd_json(HbcContext *ctx, RCore *core, const char *addr_str) {
 	u64 func_base = (fres.code == RESULT_SUCCESS)? fi.offset: 0;
 
 	HBCDecompOptions opts = make_decompile_options (core, true, func_base);
-	opts.pretty_literals = true;
 
 	char *output = NULL;
 	res = hbc_decomp_fn (ctx->hbc, function_id, opts, &output);
@@ -1048,9 +1047,7 @@ static void cmd_lit_get(HbcContext *ctx, RCore *core, const char *args) {
 }
 
 static void cmd_lit_toggle_inline(RCore *core) {
-	bool cur = hbc_get_inline_literals ();
-	bool next = !cur;
-	hbc_set_inline_literals (next);
+	bool next = !r_config_get_b (core->config, "r2hermes.inline_buffer_literals");
 	r_config_set_b (core->config, "r2hermes.inline_buffer_literals", next);
 	r_cons_printf (core->cons, "inline buffer literals: %s\n", next? "on": "off");
 }
@@ -1375,9 +1372,9 @@ static bool cmd_handler(RCorePluginSession *s, const char *input) {
 }
 
 static bool cb_inline_buffer_literals(void *user, void *data) {
-	(void)user;
-	RConfigNode *node = (RConfigNode *)data;
-	hbc_set_inline_literals (node && node->i_value);
+	RCore *core = user;
+	RConfigNode *node = data;
+	sdb_bool_set (core->bin->sdb, node->name, node->i_value != 0, 0);
 	return true;
 }
 
@@ -1473,7 +1470,6 @@ static bool plugin_init(RCorePluginSession *s) {
 	/* Default off: inlining the SLP literal as a disasm-line comment makes
 	 * arch.decode O (n) in literal size. Use r2hermes-L* to inspect literals
 	 * without impacting disasm speed. */
-	hbc_set_inline_literals (false);
 	node = r_config_set_b_cb (cfg, "r2hermes.inline_buffer_literals", false, cb_inline_buffer_literals);
 	if (node) {
 		r_config_node_desc (node, "Inline SLP buffer literals as comments in disasm (slow; default off)");

@@ -994,7 +994,7 @@ Result hbc_dec(const HBCDecodeCtx *ctx, HBCInsnInfo *out) {
 		}
 	}
 
-	if (ctx->build_objects && ctx->hbc) {
+	if ((ctx->build_objects || hbc_get_inline_literals ()) && ctx->hbc) {
 		const bool is_literal_op = !strncmp (mnemonic, "new_object_with_buffer", strlen ("new_object_with_buffer")) ||
 			!strncmp (mnemonic, "new_array_with_buffer", strlen ("new_array_with_buffer"));
 		if (is_literal_op) {

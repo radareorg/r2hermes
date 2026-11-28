@@ -206,6 +206,20 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=pretty_literals toggles multiline decompilation
+FILE=bins/hbc/index.android.bundle
+CMDS=<<EOF
+e r2hermes.pretty_literals=true
+pd:hc 16~trace:
+e r2hermes.pretty_literals=false
+pd:hc 16~trace:
+EOF
+EXPECT=<<EOF
+  trace: 0,
+  r8 = {trace: 0, info: 1, warn: 2, error: 3};
+EOF
+RUN
+
 NAME=pd:ho decompile with offsets
 FILE=bins/hbc/bespoke_eval.hbc
 CMDS=<<EOF

@@ -142,8 +142,11 @@ r2 -wqc '.(fix-hbc)' file.hbc
 ## Configuration (radare2)
 
 ```bash
-# Pretty-print literals (objects, arrays)
+# Format buffer literals on multiple lines
 e r2hermes.pretty_literals=true
+
+# Append buffer literals as comments in disassembly (off by default)
+e r2hermes.inline_buffer_literals=false
 
 # Suppress comments in output
 e r2hermes.suppress_comments=false

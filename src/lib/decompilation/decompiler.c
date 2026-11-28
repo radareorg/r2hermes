@@ -766,6 +766,7 @@ Result _hbc_decompiler_init(HermesDecompiler *decompiler) {
 	decompiler->hbc = NULL; /* Will be set if using state-based API */
 	decompiler->options.pretty_literals = true;
 	decompiler->options.suppress_comments = false;
+	decompiler->literal_policy = LITERALS_PRETTY_ALWAYS;
 
 	r_strbuf_init (&decompiler->output);
 
@@ -803,7 +804,9 @@ Result _hbc_decompiler_cleanup(HermesDecompiler *decompiler) {
 	return SUCCESS_RESULT ();
 }
 
-Result _hbc_decompile_file(const char *input_file, const char *output_file) {
+static Result decompile_emit(HermesDecompiler *dec, u32 func_count, u32 version, bool single, u32 fid, RStrBuf *out);
+
+Result _hbc_decompile_file(const char *input_file, const char *output_file, LiteralsPrettyPolicy policy, bool suppress_comments) {
 	Result result;
 	HermesDecompiler decompiler;
 	HBCReader reader;
@@ -835,12 +838,12 @@ Result _hbc_decompile_file(const char *input_file, const char *output_file) {
 	// Produce decompilation into a temporary buffer, then write to file/stdout
 	RStrBuf sb;
 	r_strbuf_init (&sb);
-	HBCDecompOptions options = { .pretty_literals = LITERALS_PRETTY_AUTO, .suppress_comments = false };
-	result = _hbc_decompile_all_to_buffer (&reader, options, &sb);
+	decompiler.options = (HBCDecompOptions){ .suppress_comments = suppress_comments };
+	decompiler.literal_policy = policy;
+	result = decompile_emit (&decompiler, reader.header.functionCount, reader.header.version, false, 0, &sb);
 	if (result.code != RESULT_SUCCESS) {
 		r_strbuf_fini (&sb);
 		_hbc_reader_cleanup (&reader);
-		_hbc_decompiler_cleanup (&decompiler);
 		return result;
 	}
 
@@ -850,7 +853,6 @@ Result _hbc_decompile_file(const char *input_file, const char *output_file) {
 		if (!out) {
 			r_strbuf_fini (&sb);
 			_hbc_reader_cleanup (&reader);
-			_hbc_decompiler_cleanup (&decompiler);
 			return ERROR_RESULT (RESULT_ERROR_FILE_NOT_FOUND, "Failed to open output file for writing");
 		}
 	}
@@ -862,8 +864,6 @@ Result _hbc_decompile_file(const char *input_file, const char *output_file) {
 
 	// Cleanup
 	_hbc_reader_cleanup (&reader);
-	_hbc_decompiler_cleanup (&decompiler);
-
 	return SUCCESS_RESULT ();
 }
 
@@ -920,6 +920,7 @@ Result _hbc_decompile_function_to_buffer(HBCReader *reader, u32 function_id, HBC
 	RETURN_IF_ERROR (_hbc_decompiler_init (&dec));
 	dec.hbc_reader = reader;
 	dec.options = options;
+	dec.literal_policy = options.pretty_literals? LITERALS_PRETTY_ALWAYS: LITERALS_PRETTY_NEVER;
 	return decompile_emit (&dec, reader->header.functionCount, reader->header.version, true, function_id, out);
 }
 
@@ -931,6 +932,7 @@ Result _hbc_decompile_all_to_buffer(HBCReader *reader, HBCDecompOptions options,
 	RETURN_IF_ERROR (_hbc_decompiler_init (&dec));
 	dec.hbc_reader = reader;
 	dec.options = options;
+	dec.literal_policy = options.pretty_literals? LITERALS_PRETTY_ALWAYS: LITERALS_PRETTY_NEVER;
 	return decompile_emit (&dec, reader->header.functionCount, reader->header.version, false, 0, out);
 }
 
@@ -942,6 +944,7 @@ Result _hbc_decompile_function_with_state(HBC *hbc, u32 function_id, HBCDecompOp
 	RETURN_IF_ERROR (_hbc_decompiler_init_with_state (&dec, hbc));
 	dec.hbc_reader = &hbc->reader;
 	dec.options = options;
+	dec.literal_policy = options.pretty_literals? LITERALS_PRETTY_ALWAYS: LITERALS_PRETTY_NEVER;
 	HBCHeader header;
 	Result hres = hbc_get_header (hbc, &header);
 	if (hres.code != RESULT_SUCCESS) {
@@ -959,6 +962,7 @@ Result _hbc_decompile_all_with_state(HBC *hbc, HBCDecompOptions options, RStrBuf
 	RETURN_IF_ERROR (_hbc_decompiler_init_with_state (&dec, hbc));
 	dec.hbc_reader = &hbc->reader;
 	dec.options = options;
+	dec.literal_policy = options.pretty_literals? LITERALS_PRETTY_ALWAYS: LITERALS_PRETTY_NEVER;
 	HBCHeader header;
 	Result res = hbc_get_header (hbc, &header);
 	if (res.code != RESULT_SUCCESS) {
@@ -1272,7 +1276,7 @@ Result _hbc_pass2_transform_code(HermesDecompiler *state, DecompiledFunctionBody
 			continue;
 		}
 		HbcTokenString ts;
-		Result tr = _hbc_translate_instruction_to_tokens (ins, &ts);
+		Result tr = _hbc_translate_instruction_to_tokens (ins, &ts, state->literal_policy, state->options.suppress_comments);
 		if (tr.code != RESULT_SUCCESS) {
 			_hbc_token_string_cleanup (&ts);
 			return tr;

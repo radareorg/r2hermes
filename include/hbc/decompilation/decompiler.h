@@ -7,6 +7,7 @@
 #include <hbc/parser.h>
 #include <hbc/bytecode.h>
 #include <hbc/hbc.h>
+#include <hbc/decompilation/literals.h>
 #include <hbc/decompilation/token.h>
 #include <r_vec.h>
 
@@ -181,6 +182,7 @@ typedef struct HermesDecompiler {
 	bool output_truncated; /* Sticky flag: budget exceeded; stop emitting new content */
 	bool truncation_marker_emitted; /* Sticky flag: the truncation comment was already written */
 	HBCDecompOptions options;
+	LiteralsPrettyPolicy literal_policy;
 	RStrBuf output;
 } HermesDecompiler;
 
@@ -189,7 +191,7 @@ Result _hbc_decompiler_init(HermesDecompiler *decompiler);
 Result _hbc_decompiler_init_with_state(HermesDecompiler *decompiler, HBC *hbc);
 Result _hbc_decompiler_cleanup(HermesDecompiler *decompiler);
 /* High-level entry points */
-Result _hbc_decompile_file(const char *input_file, const char *output_file);
+Result _hbc_decompile_file(const char *input_file, const char *output_file, LiteralsPrettyPolicy policy, bool suppress_comments);
 /* Buffer-based APIs used by hermesdec library */
 Result _hbc_decompile_all_to_buffer(HBCReader *reader, HBCDecompOptions options, RStrBuf *out);
 Result _hbc_decompile_all_with_state(HBC *hbc, HBCDecompOptions options, RStrBuf *out);

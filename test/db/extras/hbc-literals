@@ -57,3 +57,18 @@ EXPECT_ERR=<<EOF
 ERROR: Unknown subcommand. Use pd:h? for help
 EOF
 RUN
+
+NAME=inline_buffer_literals toggles disassembly comments
+FILE=bins/hbc/index.android.bundle
+CMDS=<<EOF
+pd 1 @ 0x1003e9f9~trace:
+e r2hermes.inline_buffer_literals=true
+pd 1 @ 0x1003e9f9~trace:
+r2hermes-Li
+pd 1 @ 0x1003e9f9~trace:
+EOF
+EXPECT=<<EOF
+            0x1003e9f9      0108040004..   new_object_with_buffer r8, 4, 4, 0, 0  ; {trace: 0, info: 1, warn: 2, error: 3}
+inline buffer literals: off
+EOF
+RUN

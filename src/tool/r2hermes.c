@@ -247,11 +247,16 @@ static Result cmd_d(const CliContext *ctx, int argc, char **argv) {
 }
 
 static Result cmd_c(const CliContext *ctx, int argc, char **argv) {
-	(void)ctx;
 	if (argc != 1) {
 		return errorf (RESULT_ERROR_INVALID_ARGUMENT, "Usage: c <input_file>");
 	}
-	return _hbc_decompile_file (argv[0], NULL);
+	LiteralsPrettyPolicy policy = LITERALS_PRETTY_AUTO;
+	if (ctx->flags.no_pretty_literals) {
+		policy = LITERALS_PRETTY_NEVER;
+	} else if (ctx->flags.pretty_literals) {
+		policy = LITERALS_PRETTY_ALWAYS;
+	}
+	return _hbc_decompile_file (argv[0], NULL, policy, ctx->flags.no_comments);
 }
 
 static Result cmd_dis(const CliContext *ctx, int argc, char **argv) {

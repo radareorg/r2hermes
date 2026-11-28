@@ -494,7 +494,7 @@ static Result emit_closure_token(HbcTokenString *out, const ParsedInstruction *i
 	return add (out, (HbcToken *)t);
 }
 
-Result _hbc_translate_instruction_to_tokens(const ParsedInstruction *insn_c, HbcTokenString *out) {
+Result _hbc_translate_instruction_to_tokens(const ParsedInstruction *insn_c, HbcTokenString *out, LiteralsPrettyPolicy policy, bool suppress_comments) {
 	if (!insn_c || !out || !insn_c->inst) {
 		return ERROR_RESULT (RESULT_ERROR_INVALID_ARGUMENT, "translate: bad args");
 	}
@@ -849,7 +849,7 @@ Result _hbc_translate_instruction_to_tokens(const ParsedInstruction *insn_c, Hbc
 			RETURN_IF_ERROR (add (out, hbc_token_new_assignment ()));
 			RStrBuf sb;
 			r_strbuf_init (&sb);
-			Result r = _hbc_format_object_literal (insn->hbc_reader, insn->arg2, insn->arg3, insn->arg4, insn->arg5, &sb, LITERALS_PRETTY_AUTO, false);
+			Result r = _hbc_format_object_literal (insn->hbc_reader, insn->arg2, insn->arg3, insn->arg4, insn->arg5, &sb, policy, suppress_comments);
 			HbcToken *t = hbc_token_new_raw (r.code == RESULT_SUCCESS? R_STRBUF_SAFEGET (&sb): "{ /*object*/ }");
 			r_strbuf_fini (&sb);
 			if (!t) {
@@ -865,7 +865,7 @@ Result _hbc_translate_instruction_to_tokens(const ParsedInstruction *insn_c, Hbc
 			RETURN_IF_ERROR (add (out, hbc_token_new_assignment ()));
 			RStrBuf sb;
 			r_strbuf_init (&sb);
-			Result r = _hbc_format_array_literal (insn->hbc_reader, insn->arg3, insn->arg4, &sb, LITERALS_PRETTY_AUTO, false);
+			Result r = _hbc_format_array_literal (insn->hbc_reader, insn->arg3, insn->arg4, &sb, policy, suppress_comments);
 			HbcToken *t = hbc_token_new_raw (r.code == RESULT_SUCCESS? R_STRBUF_SAFEGET (&sb): "[ /*array*/ ]");
 			r_strbuf_fini (&sb);
 			if (!t) {

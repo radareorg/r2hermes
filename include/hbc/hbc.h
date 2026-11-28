@@ -151,7 +151,7 @@ typedef char *(*HBCFlagCallback)(void *context, u64 address);
 
 /* Decompilation options */
 typedef struct {
-	bool pretty_literals; /* Whether to format literals nicely */
+	bool pretty_literals; /* Format buffer literals on multiple lines */
 	bool suppress_comments; /* Whether to omit comments */
 	bool show_offsets; /* Whether to show statement offsets */
 	u64 function_base; /* Base offset of current function (for absolute addresses) */

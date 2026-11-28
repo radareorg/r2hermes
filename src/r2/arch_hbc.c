@@ -496,13 +496,11 @@ static bool decode(RArchSession *s, RAnalOp *op, RArchDecodeMask mask) {
 		.string_tables = &string_tables,
 		.hbc = hs->hbc,
 };
-	/* Inlining of buffer-literal contents into the disasm line is opt-in —
-	 * it makes arch.decode O (n) in literal size and breaks r2's O(1) per-op
-	 * disasm assumption. Toggle via `e r2hermes.inline_buffer_literals=true`
-	 *(core plugin updates a process-wide flag). */
-	if ((mask & R_ARCH_OP_MASK_DISASM) && hbc_get_inline_literals ()) {
-		ctx.build_objects = true;
-	}
+	/* The core plugin stores this setting in the session's bin database.
+	 * The two plugins may be linked against separate copies of libhbc. */
+	RBin *bin = s->arch->binb.bin;
+	ctx.build_objects = (mask & R_ARCH_OP_MASK_DISASM) && bin &&
+		sdb_bool_get (bin->sdb, "r2hermes.inline_buffer_literals", NULL);
 
 	HBCInsnInfo sinfo;
 	if (hbc_dec (&ctx, &sinfo).code != RESULT_SUCCESS) {
