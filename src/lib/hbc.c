@@ -163,11 +163,6 @@ Result hbc_get_header(HBC *hbc, HBCHeader *out) {
 	return SUCCESS_RESULT ();
 }
 
-static bool opcode_is(const Instruction *insn, const char *name, const char *long_name) {
-	const char *mnemonic = insn? insn->name: NULL;
-	return mnemonic && (!strcmp (mnemonic, name) || !strcmp (mnemonic, long_name));
-}
-
 static void add_function_edge(RVecHBCFunctionEdge *edges, u32 source, u32 target) {
 	HBCFunctionEdge edge = { .source = source, .target = target };
 	RVecHBCFunctionEdge_push_back (edges, &edge);
@@ -190,6 +185,7 @@ static void hbc_ensure_function_flags(HBC *hbc) {
 	RVecHBCFunctionEdge edges;
 	RVecHBCFunctionEdge_init (&edges);
 	const HBCISA isa = hbc_isa_getv (hbc->reader.header.version);
+	const u8 *opcodes = _hbc_opcode_map (&hbc->reader, isa);
 	for (u32 function_id = 0; function_id < count; function_id++) {
 		const u8 *code = NULL;
 		u32 size = 0;
@@ -199,30 +195,33 @@ static void hbc_ensure_function_flags(HBC *hbc) {
 		for (u32 pc = 0; pc < size;) {
 			const u8 opcode = code[pc];
 			const Instruction *insn = opcode < isa.count? &isa.instructions[opcode]: NULL;
-			if (!insn || !insn->name || !insn->binary_size) {
+			if (!insn || !insn->name || !insn->binary_size || insn->binary_size > size - pc) {
 				break;
 			}
-			u32 values[6];
-			const size_t decoded_size = decode_operands (insn, code + pc, size - pc, values);
-			if (!decoded_size) {
-				break;
-			}
-			const u32 target = values[2];
-			if (target >= count) {
-				pc += (u32)decoded_size;
+			if (insn->operands[2].operand_meaning != OPERAND_MEANING_FUNCTION_ID) {
+				pc += insn->binary_size;
 				continue;
 			}
-			if (opcode_is (insn, "create_async_closure", "create_async_closure_long_index")) {
+			u32 values[6];
+			if (!decode_operands (insn, code + pc, size - pc, values)) {
+				break;
+			}
+			pc += insn->binary_size;
+			const u32 target = values[2];
+			if (target >= count) {
+				continue;
+			}
+			const u8 op = opcodes[opcode];
+			if (op == OP_CreateAsyncClosure || op == OP_CreateAsyncClosureLongIndex) {
 				hbc->function_flags[target] |= HBC_FUNCTION_ASYNC;
-			} else if (opcode_is (insn, "create_generator_closure", "create_generator_closure_long_index")) {
+			} else if (op == OP_CreateGeneratorClosure || op == OP_CreateGeneratorClosureLongIndex) {
 				hbc->function_flags[target] |= HBC_FUNCTION_GENERATOR;
 				add_function_edge (&edges, function_id, target);
-			} else if (opcode_is (insn, "create_generator", "create_generator_long_index")) {
+			} else if (op == OP_CreateGenerator || op == OP_CreateGeneratorLongIndex) {
 				hbc->function_flags[function_id] |= HBC_FUNCTION_GENERATOR;
 				hbc->function_flags[target] |= HBC_FUNCTION_GENERATOR;
 				add_function_edge (&edges, function_id, target);
 			}
-			pc += (u32)decoded_size;
 		}
 	}
 
