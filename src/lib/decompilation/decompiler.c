@@ -1545,7 +1545,7 @@ static Result identify_dead_assignments(DecompiledFunctionBody *function_body, b
 	}
 
 	/* Track which registers are read/written */
-	bool *register_read_after = R_NEWS0 (bool, 256);
+	bool register_read_after[256] = { false };
 
 	/* Scan statements in reverse to find register usage */
 	size_t si = RVecHbcTokenString_length (&function_body->statements);
@@ -1603,7 +1603,6 @@ static Result identify_dead_assignments(DecompiledFunctionBody *function_body, b
 		}
 	}
 
-	free (register_read_after);
 	*dce_out = dce;
 	return SUCCESS_RESULT ();
 }
