@@ -900,24 +900,16 @@ Result hbc_dec(const HBCDecodeCtx *ctx, HBCInsnInfo *out) {
 
 	/* Format output string */
 	char buf[512];
-	char mnemonic[128];
-	int offset = 0;
-
-	/* Tables are already snake_case */
-	snprintf (mnemonic, sizeof (mnemonic), "%s", inst->name);
+	const char *mnemonic = inst->name;
+	int offset = snprintf (buf, sizeof (buf), "%s", mnemonic);
 
 	if (ctx->asm_syntax) {
 		/* ASM syntax: mnemonic operand1, operand2, ... */
-		offset = snprintf (buf, sizeof (buf), "%s", mnemonic);
-
-		bool first = true;
 		for (int i = 0; i < 6 && inst->operands[i].operand_type != OPERAND_TYPE_NONE; i++) {
-			if (first) {
-				offset += snprintf (buf + offset, sizeof (buf) - offset, " ");
-				first = false;
-			} else {
-				offset += snprintf (buf + offset, sizeof (buf) - offset, ", ");
+			if (i) {
+				buf[offset++] = ',';
 			}
+			buf[offset++] = ' ';
 
 			OperandType operand_type = inst->operands[i].operand_type;
 			OperandMeaning operand_meaning = inst->operands[i].operand_meaning;
@@ -978,8 +970,6 @@ Result hbc_dec(const HBCDecodeCtx *ctx, HBCInsnInfo *out) {
 		}
 	} else {
 		/* Default syntax */
-		offset = snprintf (buf, sizeof (buf), "%s", mnemonic);
-
 		for (int i = 0; i < 6 && inst->operands[i].operand_type != OPERAND_TYPE_NONE; i++) {
 			offset += snprintf (buf + offset, sizeof (buf) - offset, " %u", operand_values[i]);
 		}
