@@ -82,13 +82,12 @@ static bool load_string_tables(HermesArchSession *hs, RArchSession *s) {
 	}
 
 	RBin *bin = s->arch->binb.bin;
+	RBinFile *bf = r_bin_cur (bin);
 	RBinInfo *bi = r_bin_get_info (bin);
-	if (!bi || !bi->file) {
-		return false;
-	}
-
-	/* Open with HBC directly for better performance */
-	Result res = hbc_open (bi->file, &hs->hbc);
+	// prefer the loaded buffer: the bin may come from memory, not a file path
+	Result res = (bf && bf->buf)? hbc_open_from_rbuffer (bf->buf, &hs->hbc)
+		: (bi && bi->file)? hbc_open (bi->file, &hs->hbc)
+		: ERROR_RESULT (RESULT_ERROR_INVALID_ARGUMENT, "No hbc source");
 	if (res.code != RESULT_SUCCESS) {
 		return false;
 	}
