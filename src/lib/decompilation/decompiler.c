@@ -880,7 +880,14 @@ Result _hbc_decompile_file(const char *input_file, const char *output_file, Lite
 static Result flush_decompiled_output(HermesDecompiler *dec, RStrBuf *out, size_t header_length) {
 	const char *text = R_STRBUF_SAFEGET (&dec->output);
 	if (!r_strbuf_length (&dec->array_definitions)) {
-		return HBC_TO_RESULT (r_strbuf_append (out, text));
+		if (r_strbuf_length (out) || out->weakref) {
+			return HBC_TO_RESULT (r_strbuf_append (out, text));
+		}
+		/* Hand off the finished buffer without copying the entire bundle. */
+		r_strbuf_fini (out);
+		*out = dec->output;
+		r_strbuf_init (&dec->output);
+		return SUCCESS_RESULT ();
 	}
 	RETURN_IF_ERROR (r_strbuf_append_n (out, text, header_length));
 	RETURN_IF_ERROR (r_strbuf_append (out, R_STRBUF_SAFEGET (&dec->array_definitions)));
