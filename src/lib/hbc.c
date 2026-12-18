@@ -245,6 +245,10 @@ static void hbc_ensure_function_flags(HBC *hbc) {
 	RVecHBCFunctionEdge_fini (&edges);
 }
 
+static const char *function_name(const HBCReader *reader, const FunctionHeader *fh) {
+	return reader->strings && fh->functionName < reader->header.stringCount? reader->strings[fh->functionName]: NULL;
+}
+
 Result hbc_get_function_info(HBC *hbc, u32 function_id, HBCFunc *out) {
 	if (!hbc || !out) {
 		return ERROR_RESULT (RESULT_ERROR_INVALID_ARGUMENT, "Invalid arguments");
@@ -256,12 +260,7 @@ Result hbc_get_function_info(HBC *hbc, u32 function_id, HBCFunc *out) {
 		return ERROR_RESULT (RESULT_ERROR_INVALID_ARGUMENT, "Function ID out of range");
 	}
 	const FunctionHeader *fh = &hbc->reader.function_headers[function_id];
-	/* Get function name from string table */
-	const char *name = NULL;
-	if (fh->functionName < hbc->reader.header.stringCount && hbc->reader.strings) {
-		name = hbc->reader.strings[fh->functionName];
-	}
-	out->name = name;
+	out->name = function_name (&hbc->reader, fh);
 	out->offset = fh->offset;
 	out->size = fh->bytecodeSizeInBytes;
 	out->param_count = fh->paramCount;
@@ -773,19 +772,14 @@ Result hbc_find_eval_sites(HBC *hbc, HBCEvalSites *out) {
 		return ERROR_RESULT (RESULT_ERROR_INVALID_ARGUMENT, "Invalid arguments");
 	}
 	memset (out, 0, sizeof (*out));
-	HBCHeader header;
-	RETURN_IF_ERROR (hbc_get_header (hbc, &header));
-	HBCISA isa = hbc_isa_getv (header.version);
+	HBCReader *reader = &hbc->reader;
+	HBCISA isa = hbc_isa_getv (reader->header.version);
 	if (!isa.instructions) {
 		return ERROR_RESULT (RESULT_ERROR_UNSUPPORTED_VERSION, "No ISA for Hermes bytecode version");
 	}
+	const u8 *opcodes = _hbc_opcode_map (reader, isa);
 	u32 cap = 0;
-	const u32 count = hbc_function_count (hbc);
-	for (u32 fid = 0; fid < count; fid++) {
-		HBCFunc info;
-		if (hbc_get_function_info (hbc, fid, &info).code != RESULT_SUCCESS) {
-			continue;
-		}
+	for (u32 fid = 0; fid < reader->header.functionCount; fid++) {
 		const u8 *code = NULL;
 		u32 size = 0;
 		if (hbc_get_function_bytecode (hbc, fid, &code, &size).code != RESULT_SUCCESS || !code) {
@@ -794,19 +788,17 @@ Result hbc_find_eval_sites(HBC *hbc, HBCEvalSites *out) {
 		for (u32 pc = 0; pc < size;) {
 			const u8 op = code[pc];
 			const Instruction *inst = (op < isa.count)? &isa.instructions[op]: NULL;
-			if (!inst || !inst->name || !inst->binary_size) {
+			if (!inst || !inst->name || !inst->binary_size || inst->binary_size > size - pc) {
 				break;
 			}
-			if (pc + inst->binary_size > size) {
-				break;
-			}
-			if (hbc_canonical_opcode_from_name (inst->name) == OP_DirectEval) {
+			if (opcodes[op] == OP_DirectEval) {
+				const FunctionHeader *fh = &reader->function_headers[fid];
 				HBCEvalSite site = {
 					.function_id = fid,
-					.address = info.offset + pc,
+					.address = fh->offset + pc,
 					.offset = pc,
-					.function_address = info.offset,
-					.function_name = info.name,
+					.function_address = fh->offset,
+					.function_name = function_name (reader, fh),
 					.strict = inst->operands[2].operand_type != OPERAND_TYPE_NONE && code[pc + 3] != 0,
 };
 				Result res = hbc_eval_sites_add (out, &cap, &site);
@@ -1213,8 +1205,7 @@ Result hbc_scan_bindings(HBC *hbc, HBCBindings *out) {
 		if (hbc_get_function_bytecode (hbc, fid, &code, &size).code != RESULT_SUCCESS || !code || !size) {
 			continue;
 		}
-		HBCFunc fi = { 0 };
-		(void)hbc_get_function_info (hbc, fid, &fi);
+		const u32 offset = r->function_headers[fid].offset;
 		bool has_marker = false;
 		for (u32 pc = 0; pc < size;) {
 			u8 op = code[pc];
@@ -1245,7 +1236,7 @@ Result hbc_scan_bindings(HBC *hbc, HBCBindings *out) {
 				}
 				if (! (seen[sid] & SEEN_IMP)) {
 					seen[sid] |= SEEN_IMP;
-					res = scan_hint_matches (out, s, fid, fi.offset + pc, sid, &seen[sid]);
+					res = scan_hint_matches (out, s, fid, offset + pc, sid, &seen[sid]);
 					if (res.code != RESULT_SUCCESS) {
 						goto done_scan;
 					}
@@ -1284,7 +1275,7 @@ Result hbc_scan_bindings(HBC *hbc, HBCBindings *out) {
 					continue;
 				}
 				seen[sid] |= SEEN_EXP;
-				res = binding_add (out, HBC_BINDING_EXPORT, "module", s, NULL, fid, fi.offset + pc, sid);
+				res = binding_add (out, HBC_BINDING_EXPORT, "module", s, NULL, fid, offset + pc, sid);
 				if (res.code != RESULT_SUCCESS) {
 					goto done_scan;
 				}

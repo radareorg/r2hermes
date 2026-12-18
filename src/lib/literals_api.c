@@ -439,11 +439,7 @@ static Result scan_code(HBC *hbc, bool filter_kind, HBCLiteralKind want_kind, bo
 		if (hbc_get_function_bytecode (hbc, fid, &code, &size).code != RESULT_SUCCESS || !code || size == 0) {
 			continue;
 		}
-		HBCFunc fi;
-		u32 fn_paddr = 0;
-		if (hbc_get_function_info (hbc, fid, &fi).code == RESULT_SUCCESS) {
-			fn_paddr = fi.offset;
-		}
+		const u32 fn_paddr = hbc->reader.function_headers[fid].offset;
 		u32 pc = 0;
 		while (pc < size) {
 			u8 op = code[pc];
