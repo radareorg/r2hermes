@@ -86,6 +86,17 @@ void _hbc_parsed_instruction_list_free(ParsedInstructionList *list) {
 	list->capacity = 0;
 }
 
+/* Resolve version-specific mnemonics once per reader, outside the instruction loop. */
+const u8 *_hbc_opcode_map(HBCReader *reader, HBCISA isa) {
+	if (reader->opcode_table != isa.instructions) {
+		for (u32 i = 0; i < isa.count && i < 256; i++) {
+			reader->canonical_opcodes[i] = hbc_canonical_opcode_from_name (isa.instructions[i].name);
+		}
+		reader->opcode_table = isa.instructions;
+	}
+	return reader->canonical_opcodes;
+}
+
 /* Parse all bytecode instructions in a function */
 Result _hbc_parse_function_bytecode(HBCReader *reader, u32 function_id, ParsedInstructionList *out_instructions, HBCISA isa) {
 	if (!reader || !out_instructions) {
@@ -127,7 +138,7 @@ Result _hbc_parse_function_bytecode(HBCReader *reader, u32 function_id, ParsedIn
 		return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate bytecode buffer view");
 	}
 
-	/* Parse instructions in a loop similar to Python's implementation */
+	const u8 *opcodes = _hbc_opcode_map (reader, isa);
 	while (r_buf_tell (bytecode_buffer) < r_buf_size (bytecode_buffer)) {
 		/* Remember the original position */
 		size_t original_pos = r_buf_tell (bytecode_buffer);
@@ -187,7 +198,7 @@ Result _hbc_parse_function_bytecode(HBCReader *reader, u32 function_id, ParsedIn
 		memset (&instruction, 0, sizeof (ParsedInstruction));
 
 		instruction.inst = inst;
-		instruction.opcode = hbc_canonical_opcode_from_name (inst->name);
+		instruction.opcode = opcodes[opcode];
 		instruction.original_pos = original_pos;
 		instruction.function_offset = function_header->offset;
 		instruction.frame_size = function_header->frameSize;

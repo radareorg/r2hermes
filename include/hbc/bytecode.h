@@ -40,6 +40,7 @@ typedef struct {
 } ParsedInstructionList;
 
 /* Function declarations */
+const u8 *_hbc_opcode_map(HBCReader *reader, HBCISA isa);
 Result _hbc_parsed_instruction_list_init(ParsedInstructionList *list, u32 initial_capacity);
 Result _hbc_parsed_instruction_list_add(ParsedInstructionList *list, ParsedInstruction *instruction);
 void _hbc_parsed_instruction_list_free(ParsedInstructionList *list);

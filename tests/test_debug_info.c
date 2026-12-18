@@ -135,8 +135,20 @@ static int test_opcode_operand_meanings(void) {
 		"jmp_builtin_is", "jmp_builtin_is_long",
 		"jmp_builtin_is_not", "jmp_builtin_is_not_long"
 	};
+	HBC hbc = { 0 };
+	u8 code[32] = { 0 };
+	HBCDecodeCtx ctx = { .hbc = &hbc, .bytes = code, .len = sizeof (code) };
 	for (size_t i = 0; i < sizeof (versions) / sizeof (versions[0]); i++) {
 		HBCISA isa = hbc_isa_getv (versions[i]);
+		ctx.bytecode_version = versions[i];
+		for (u32 j = 0; j < isa.count; j++) {
+			code[0] = (u8)j;
+			HBCInsnInfo info = { 0 };
+			CHECK (hbc_dec (&ctx, &info).code == RESULT_SUCCESS);
+			CHECK (info.canonical_opcode == hbc_canonical_opcode_from_name (isa.instructions[j].name));
+			CHECK (info.size == (isa.instructions[j].name? isa.instructions[j].binary_size: 1));
+			free (info.text);
+		}
 		for (size_t j = 0; j < sizeof (function_ops) / sizeof (function_ops[0]); j++) {
 			const Instruction *insn = find_instruction (isa, function_ops[j]);
 			if (insn) {

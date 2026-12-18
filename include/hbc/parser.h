@@ -4,6 +4,7 @@
 #define LIBHBC_FILE_PARSER_H
 
 #include <hbc/common.h>
+#include <hbc/opcodes.h>
 
 /* Constants */
 #define HEADER_MAGIC 0x1f1903c103bc1fc6ULL
@@ -294,6 +295,8 @@ struct HBCReader {
 
 	/* Bytecode module (contains version-specific parsers) */
 	BytecodeModule *parser_module;
+	const Instruction *opcode_table;
+	u8 canonical_opcodes[256];
 };
 
 /* Function declarations */

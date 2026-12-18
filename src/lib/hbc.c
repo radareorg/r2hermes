@@ -1008,7 +1008,7 @@ Result hbc_dec(const HBCDecodeCtx *ctx, HBCInsnInfo *out) {
 	}
 	out->size = (u32)pos;
 	out->opcode = opcode;
-	out->canonical_opcode = hbc_canonical_opcode_from_name (mnemonic);
+	out->canonical_opcode = ctx->hbc? _hbc_opcode_map (&ctx->hbc->reader, isa)[opcode]: hbc_canonical_opcode_from_name (mnemonic);
 	out->mnemonic = inst->name;
 
 	/* Detect jumps and calls (using snake_case mnemonic) */
