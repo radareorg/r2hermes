@@ -260,6 +260,14 @@ static int test_literal_addresses(void) {
 		CHECK (entries[1].xref_count == 2);
 		CHECK (entries[1].xref_addrs[0] == 0x410);
 		CHECK (entries[1].xref_addrs[1] == 0x420);
+		/* An empty array at offset 5 shares an index key with the second object. */
+		CHECK (hbc_literals_register (&hbc, HBC_LIT_ARRAY, 0, 5, 0, 0x450).code == RESULT_SUCCESS);
+		CHECK (hbc_literals_register (&hbc, HBC_LIT_ARRAY, 0, 5, 0, 0x460).code == RESULT_SUCCESS);
+		CHECK (hbc_literals_list (&hbc, &entries, &count).code == RESULT_SUCCESS);
+		CHECK (count == 5 && entries[1].xref_count == 2 && entries[4].xref_count == 2);
+		hbc_literals_reset (&hbc);
+		CHECK (hbc_literals_register (&hbc, HBC_LIT_ARRAY, 1, 5, 0, 0x430).code == RESULT_SUCCESS);
+		CHECK (hbc_literals_count (&hbc) == 1);
 		hbc_literals_reset (&hbc);
 	}
 	return 0;

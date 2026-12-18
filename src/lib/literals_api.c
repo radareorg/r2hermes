@@ -124,15 +124,6 @@ Result hbc_literals_format_for_opcode(HBC *hbc, u8 opcode, u32 arg3, u32 arg4, u
 
 /* ---------- Cache ---------- */
 
-static HBCLiteralEntry *cache_find(HBCLiteralCache *c, HBCLiteralKind kind, u32 num_items, u32 primary_id, u32 secondary_id) {
-	for (HBCLiteralEntry *e = R_VEC_START_ITER (&c->entries); e != R_VEC_END_ITER (&c->entries); e++) {
-		if (e->kind == kind && e->num_items == num_items && e->primary_id == primary_id && e->secondary_id == secondary_id) {
-			return e;
-		}
-	}
-	return NULL;
-}
-
 /* Anchor objects at their values, not their shared keys/shape. */
 static u32 entry_paddr(HBC *hbc, HBCLiteralKind kind, u32 primary_id, u32 secondary_id) {
 	const HBCReader *r = &hbc->reader;
@@ -152,34 +143,39 @@ static u32 entry_paddr(HBC *hbc, HBCLiteralKind kind, u32 primary_id, u32 second
 }
 
 static Result cache_get_or_create(HBC *hbc, HBCLiteralKind kind, u32 num_items, u32 primary_id, u32 secondary_id, bool format, HBCLiteralEntry **out_entry) {
-	HBCLiteralEntry *e = cache_find (&hbc->lit_cache, kind, num_items, primary_id, secondary_id);
-	if (e) {
-		if (format && !e->formatted) {
-			char *txt = NULL;
-			Result fr = format_raw_impl (&hbc->reader, kind, num_items, primary_id, secondary_id, &txt);
-			if (fr.code == RESULT_SUCCESS) {
-				e->formatted = txt;
-			}
+	HBCLiteralCache *cache = &hbc->lit_cache;
+	if (!cache->index) {
+		cache->index = ht_uu_new0 ();
+		if (!cache->index) {
+			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "literal index");
 		}
-		*out_entry = e;
-		return SUCCESS_RESULT ();
 	}
-	e = RVecHBCLiteralEntry_emplace_back (&hbc->lit_cache.entries);
-	if (!e) {
-		return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "oom");
-	}
-	memset (e, 0, sizeof (*e));
-	e->kind = kind;
-	e->num_items = num_items;
-	e->primary_id = primary_id;
-	e->secondary_id = secondary_id;
-	e->paddr = entry_paddr (hbc, kind, primary_id, secondary_id);
-	if (format) {
-		char *txt = NULL;
-		Result fr = format_raw_impl (&hbc->reader, kind, num_items, primary_id, secondary_id, &txt);
-		if (fr.code == RESULT_SUCCESS) {
-			e->formatted = txt;
+	/* Index by array length/offset or object keys/values. Probe on collisions
+	 * and check the full tuple. Vector indices survive reallocations. */
+	u64 key = kind == HBC_LIT_ARRAY? ((u64)num_items << 32) | primary_id: ((u64)primary_id << 32) | secondary_id;
+	HBCLiteralEntry *e = NULL;
+	u64 index;
+	while ((index = ht_uu_find (cache->index, key, NULL))) {
+		e = RVecHBCLiteralEntry_at (&cache->entries, index - 1);
+		if (e->kind == kind && e->num_items == num_items && e->primary_id == primary_id && e->secondary_id == secondary_id) {
+			break;
 		}
+		key++;
+	}
+	if (!index) {
+		e = RVecHBCLiteralEntry_emplace_back (&cache->entries);
+		if (!e) {
+			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "literal entry");
+		}
+		*e = (HBCLiteralEntry){ .kind = kind, .num_items = num_items, .primary_id = primary_id, .secondary_id = secondary_id };
+		e->paddr = entry_paddr (hbc, kind, primary_id, secondary_id);
+		if (!ht_uu_insert (cache->index, key, RVecHBCLiteralEntry_length (&cache->entries))) {
+			RVecHBCLiteralEntry_pop_back (&cache->entries);
+			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "literal index");
+		}
+	}
+	if (format && !e->formatted) {
+		(void)format_raw_impl (&hbc->reader, kind, num_items, primary_id, secondary_id, &e->formatted);
 	}
 	*out_entry = e;
 	return SUCCESS_RESULT ();
@@ -244,6 +240,8 @@ void hbc_literals_reset(HBC *hbc) {
 		return;
 	}
 	HBCLiteralCache *c = &hbc->lit_cache;
+	ht_uu_free (c->index);
+	c->index = NULL;
 	RVecHBCLiteralEntry_fini (&c->entries);
 	RVecHBCLiteralEntry_init (&c->entries);
 }

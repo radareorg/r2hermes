@@ -7,6 +7,7 @@
 #include <hbc/parser.h>
 #include <hbc/literals.h>
 #include <r_vec.h>
+#include <sdb/ht_uu.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,6 +23,7 @@ R_VEC_TYPE_WITH_FINI(RVecHBCLiteralEntry, HBCLiteralEntry, hbc_literal_entry_fin
 
 typedef struct {
 	RVecHBCLiteralEntry entries;
+	HtUU *index;
 } HBCLiteralCache;
 
 struct HBC {
