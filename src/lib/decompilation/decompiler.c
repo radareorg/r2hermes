@@ -1929,7 +1929,7 @@ static Result append_token_spaced(HermesDecompiler *state, RStrBuf *out, HbcToke
 		}
 	}
 	if (needs_space) {
-		RETURN_IF_ERROR (r_strbuf_appendf (out, "%c", ' '));
+		RETURN_IF_ERROR (r_strbuf_append (out, " "));
 	}
 	if (t->type == HBC_TOKEN_TYPE_ARRAY_LITERAL) {
 		return emit_array_literal (state, out, (HbcArrayLiteralToken *)t);
@@ -3225,7 +3225,7 @@ Result _hbc_output_code(HermesDecompiler *state, DecompiledFunctionBody *functio
 			if (ret && ret->head && ret->head->type == HBC_TOKEN_TYPE_RETURN_DIRECTIVE && !u32set_contains (&goto_labels, ret_pos)) {
 				RETURN_IF_ERROR (r_strbuf_append (out, "yield"));
 				if (ret->head->next) {
-					RETURN_IF_ERROR (r_strbuf_appendf (out, "%c", ' '));
+					RETURN_IF_ERROR (r_strbuf_append (out, " "));
 					RETURN_IF_ERROR (append_plain_tokens (state, out, ret->head->next));
 				}
 				si = ret_si;
@@ -3378,7 +3378,7 @@ Result _hbc_output_code(HermesDecompiler *state, DecompiledFunctionBody *functio
 					HbcFunctionTableIndexToken *fti = (HbcFunctionTableIndexToken *)t;
 					if ((fti->is_closure || fti->is_generator) && !fti->is_builtin) {
 						if (!first_tok && token_needs_space (prev_type, HBC_TOKEN_TYPE_RAW)) {
-							RETURN_IF_ERROR (r_strbuf_appendf (out, "%c", ' '));
+							RETURN_IF_ERROR (r_strbuf_append (out, " "));
 						}
 						if (should_inline_closure (state, fti)) {
 							int saved_indent = state->indent_level;

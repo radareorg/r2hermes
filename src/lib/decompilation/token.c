@@ -468,7 +468,7 @@ Result _hbc_token_string_to_string(HbcTokenString *ts, RStrBuf *out) {
 				need_space = prev != HBC_TOKEN_TYPE_LEFT_PARENTHESIS && prev != HBC_TOKEN_TYPE_DOT_ACCESSOR;
 			}
 			if (need_space) {
-				RETURN_IF_ERROR (r_strbuf_appendf (out, "%c", ' '));
+				RETURN_IF_ERROR (r_strbuf_append (out, " "));
 			}
 		}
 		RETURN_IF_ERROR (_hbc_token_to_string (cur, out));
