@@ -126,181 +126,42 @@ Result _hbc_parse_function_bytecode(HBCReader *reader, u32 function_id, ParsedIn
 		function_header->offset,
 		function_header->bytecodeSizeInBytes);
 
-	/* Initialize instruction list */
-	RETURN_IF_ERROR (_hbc_parsed_instruction_list_init (out_instructions, 32)); /* Start with space for 32 instructions */
-
-	/* Read directly from the function bytecode: the parser never writes and
-	 * the header-owned buffer outlives the parse, so no owning copy is needed */
-	Result result;
-	RBuffer *bytecode_buffer = r_buf_new_with_pointers (function_header->bytecode, function_header->bytecodeSizeInBytes, false);
-	if (!bytecode_buffer) {
-		_hbc_parsed_instruction_list_free (out_instructions);
-		return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate bytecode buffer view");
-	}
-
+	RETURN_IF_ERROR (_hbc_parsed_instruction_list_init (out_instructions, 32));
 	const u8 *opcodes = _hbc_opcode_map (reader, isa);
-	while (r_buf_tell (bytecode_buffer) < r_buf_size (bytecode_buffer)) {
-		/* Remember the original position */
-		size_t original_pos = r_buf_tell (bytecode_buffer);
-
-		/* Make sure we have at least one byte to read */
-		if (r_buf_tell (bytecode_buffer) >= r_buf_size (bytecode_buffer)) {
-			break;
-		}
-
-		/* Read opcode */
-		u8 opcode = r_buf_read8 (bytecode_buffer);
-
-		/* Find instruction definition */
-		const Instruction *inst = NULL;
-		if (opcode < isa.count) {
-			inst = &isa.instructions[opcode];
-			if (!inst->name) {
-				inst = NULL;
-			}
-		}
-		if (!inst) {
-			size_t remaining = r_buf_size (bytecode_buffer) > original_pos? (r_buf_size (bytecode_buffer) - original_pos): 0;
-			if (remaining == 0) {
-				break;
-			}
-			hbc_debug_printf ("Warning: Unknown opcode 0x%02x at offset 0x%08x (skipping %zu bytes)\n",
-				opcode,
-				(u32)original_pos,
-				remaining);
-
-			ParsedInstruction instruction;
-			memset (&instruction, 0, sizeof (ParsedInstruction));
-			instruction.inst = &k_unknown_instruction;
-			instruction.opcode = HBC_CANONICAL_OPCODE_UNKNOWN;
-			instruction.arg1 = remaining > UINT32_MAX? UINT32_MAX: (u32)remaining; /* store skipped size */
-			instruction.original_pos = original_pos;
-			instruction.next_pos = original_pos + (u32) (remaining > UINT32_MAX? UINT32_MAX: remaining);
-			instruction.function_offset = function_header->offset;
-			instruction.frame_size = function_header->frameSize;
-			instruction.hbc_reader = reader;
-			instruction.switch_jump_table = NULL;
-			instruction.switch_jump_table_size = 0;
-			result = _hbc_parsed_instruction_list_add (out_instructions, &instruction);
-			if (result.code != RESULT_SUCCESS) {
-				_hbc_parsed_instruction_list_free (out_instructions);
-				r_unref (bytecode_buffer);
-				return result;
-			}
-
-			/* Stop parsing this function and move on. */
-			r_buf_seek (bytecode_buffer, r_buf_size (bytecode_buffer), R_BUF_SET);
-			break;
-		}
-
-		/* Create parsed instruction */
-		ParsedInstruction instruction;
-		memset (&instruction, 0, sizeof (ParsedInstruction));
-
-		instruction.inst = inst;
-		instruction.opcode = opcodes[opcode];
+	const u8 *code = function_header->bytecode;
+	const u32 size = function_header->bytecodeSizeInBytes;
+	for (u32 original_pos = 0; original_pos < size;) {
+		const u8 opcode = code[original_pos];
+		const Instruction *inst = opcode < isa.count? &isa.instructions[opcode]: NULL;
+		ParsedInstruction instruction = { 0 };
 		instruction.original_pos = original_pos;
 		instruction.function_offset = function_header->offset;
 		instruction.frame_size = function_header->frameSize;
 		instruction.hbc_reader = reader;
-
-		/* Set the expected next position based on instruction size */
-		instruction.next_pos = original_pos + inst->binary_size;
-
-		/* Parse operands from the buffer */
-		u32 operand_values[6] = { 0 };
-		bool parsing_failed = false;
-		bool has_double_arg2 = false;
-		double double_arg2_value = 0;
-
-		for (int i = 0; i < 6 && inst->operands[i].operand_type != OPERAND_TYPE_NONE; i++) {
-			OperandType operand_type = inst->operands[i].operand_type;
-			/* Pre-check remaining bytes to avoid tail overreads */
-			size_t need = 0;
-			switch (operand_type) {
-			case OPERAND_TYPE_REG8:
-			case OPERAND_TYPE_UINT8:
-			case OPERAND_TYPE_ADDR8: need = 1; break;
-			case OPERAND_TYPE_UINT16: need = 2; break;
-			case OPERAND_TYPE_REG32:
-			case OPERAND_TYPE_UINT32:
-			case OPERAND_TYPE_IMM32:
-			case OPERAND_TYPE_ADDR32: need = 4; break;
-			case OPERAND_TYPE_DOUBLE: need = 8; break;
-			default: need = 0; break;
+		if (!inst || !inst->name) {
+			/* Preserve the rest of the function as a single unknown instruction. */
+			instruction.inst = &k_unknown_instruction;
+			instruction.opcode = HBC_CANONICAL_OPCODE_UNKNOWN;
+			instruction.arg1 = size - original_pos;
+			instruction.next_pos = size;
+		} else {
+			u32 values[6];
+			size_t length = _hbc_decode_operands (inst, code + original_pos, size - original_pos, values, &instruction.double_arg2);
+			if (!length) {
+				break; /* Truncated tail. */
 			}
-			ut64 pos = r_buf_tell (bytecode_buffer);
-			ut64 size = r_buf_size (bytecode_buffer);
-			if (need && (pos > size || need > size - pos)) {
-				parsing_failed = true;
-				break;
+			instruction.inst = inst;
+			instruction.opcode = opcodes[opcode];
+			instruction.next_pos = original_pos + (u32)length;
+			instruction.arg1 = values[0];
+			if (inst->operands[1].operand_type != OPERAND_TYPE_DOUBLE) {
+				instruction.arg2 = values[1];
 			}
-
-			switch (operand_type) {
-			case OPERAND_TYPE_REG8:
-			case OPERAND_TYPE_UINT8:
-				operand_values[i] = r_buf_read8 (bytecode_buffer);
-				break;
-			case OPERAND_TYPE_ADDR8:
-				{
-					u8 value_u = r_buf_read8 (bytecode_buffer);
-					/* Sign-extend relative offsets */
-					i8 value_s = (i8)value_u;
-					operand_values[i] = (u32) (i32)value_s;
-					break;
-				}
-
-			case OPERAND_TYPE_UINT16:
-				operand_values[i] = r_buf_read_le16 (bytecode_buffer);
-				break;
-
-			case OPERAND_TYPE_REG32:
-			case OPERAND_TYPE_UINT32:
-			case OPERAND_TYPE_IMM32:
-				operand_values[i] = r_buf_read_le32 (bytecode_buffer);
-				break;
-			case OPERAND_TYPE_ADDR32:
-				{
-					u32 value_u = r_buf_read_le32 (bytecode_buffer);
-					/* Sign-extend relative offsets */
-					i32 value_s = (i32)value_u;
-					operand_values[i] = (u32)value_s;
-					break;
-				}
-			case OPERAND_TYPE_DOUBLE:
-				{
-					double value;
-					u64 raw = r_buf_read_le64 (bytecode_buffer);
-					memcpy (&value, &raw, sizeof (value));
-					has_double_arg2 = true;
-					double_arg2_value = value;
-					break;
-				}
-
-			default:
-				break;
-			}
-
-			if (parsing_failed) {
-				break;
-			}
+			instruction.arg3 = values[2];
+			instruction.arg4 = values[3];
+			instruction.arg5 = values[4];
+			instruction.arg6 = values[5];
 		}
-
-		if (parsing_failed) {
-			/* Truncated at tail; end cleanly without error spam */
-			break;
-		}
-
-		/* Store operand values */
-		instruction.arg1 = operand_values[0];
-		instruction.arg2 = operand_values[1];
-		if (has_double_arg2) {
-			instruction.double_arg2 = double_arg2_value;
-		}
-		instruction.arg3 = operand_values[2];
-		instruction.arg4 = operand_values[3];
-		instruction.arg5 = operand_values[4];
-		instruction.arg6 = operand_values[5];
 
 		/* The raw opcode for SwitchImm varies by bytecode version. */
 		if (instruction.opcode == OP_SwitchImm) {
@@ -331,7 +192,6 @@ Result _hbc_parse_function_bytecode(HBCReader *reader, u32 function_id, ParsedIn
 			instruction.switch_jump_table = (u32 *)malloc (jump_table_size * sizeof (u32));
 			if (!instruction.switch_jump_table) {
 				_hbc_parsed_instruction_list_free (out_instructions);
-				r_unref (bytecode_buffer);
 				return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate jump table");
 			}
 			instruction.switch_jump_table_size = jump_table_size;
@@ -396,15 +256,15 @@ Result _hbc_parse_function_bytecode(HBCReader *reader, u32 function_id, ParsedIn
 		}
 
 		/* Add instruction to list */
-		result = _hbc_parsed_instruction_list_add (out_instructions, &instruction);
+		Result result = _hbc_parsed_instruction_list_add (out_instructions, &instruction);
 		if (result.code != RESULT_SUCCESS) {
+			free (instruction.switch_jump_table);
 			_hbc_parsed_instruction_list_free (out_instructions);
-			r_unref (bytecode_buffer);
 			return result;
 		}
+		original_pos = instruction.next_pos;
 	}
 
-	r_unref (bytecode_buffer);
 	return SUCCESS_RESULT ();
 }
 

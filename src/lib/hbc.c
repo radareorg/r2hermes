@@ -22,8 +22,6 @@ typedef struct {
 
 R_VEC_TYPE(RVecHBCFunctionEdge, HBCFunctionEdge)
 
-static size_t decode_operands(const Instruction *inst, const u8 *bytes, size_t len, u32 values[6]);
-
 /* ============================================================================
  * HBC - Direct File Access API Implementation
  * ============================================================================ */
@@ -203,7 +201,7 @@ static void hbc_ensure_function_flags(HBC *hbc) {
 				continue;
 			}
 			u32 values[6];
-			if (!decode_operands (insn, code + pc, size - pc, values)) {
+			if (!_hbc_decode_operands (insn, code + pc, size - pc, values, NULL)) {
 				break;
 			}
 			pc += insn->binary_size;
@@ -896,7 +894,7 @@ Result hbc_dec(const HBCDecodeCtx *ctx, HBCInsnInfo *out) {
 
 	/* Parse operands */
 	u32 operand_values[6];
-	size_t pos = decode_operands (inst, ctx->bytes, ctx->len, operand_values);
+	size_t pos = _hbc_decode_operands (inst, ctx->bytes, ctx->len, operand_values, NULL);
 
 	/* Format output string */
 	char buf[512];
@@ -1075,7 +1073,7 @@ static Result binding_add(HBCBindings *out, HBCBindingType type, const char *kin
 	return SUCCESS_RESULT ();
 }
 
-static size_t decode_operands(const Instruction *inst, const u8 *bytes, size_t len, u32 values[6]) {
+size_t _hbc_decode_operands(const Instruction *inst, const u8 *bytes, size_t len, u32 values[6], double *number) {
 	size_t pos = 1;
 	memset (values, 0, 6 * sizeof (u32));
 	for (int i = 0; i < 6 && inst->operands[i].operand_type != OPERAND_TYPE_NONE; i++) {
@@ -1102,7 +1100,7 @@ static size_t decode_operands(const Instruction *inst, const u8 *bytes, size_t l
 			if (pos + need > len) {
 				return 0;
 			}
-			values[i] = (u32)bytes[pos] | ((u32)bytes[pos + 1] << 8);
+			values[i] = r_read_le16 (bytes + pos);
 			break;
 		case OPERAND_TYPE_REG32:
 		case OPERAND_TYPE_UINT32:
@@ -1112,12 +1110,16 @@ static size_t decode_operands(const Instruction *inst, const u8 *bytes, size_t l
 			if (pos + need > len) {
 				return 0;
 			}
-			values[i] = (u32)bytes[pos] | ((u32)bytes[pos + 1] << 8) | ((u32)bytes[pos + 2] << 16) | ((u32)bytes[pos + 3] << 24);
+			values[i] = r_read_le32 (bytes + pos);
 			break;
 		case OPERAND_TYPE_DOUBLE:
 			need = 8;
 			if (pos + need > len) {
 				return 0;
+			}
+			if (number) {
+				u64 raw = r_read_le64 (bytes + pos);
+				memcpy (number, &raw, sizeof (raw));
 			}
 			break;
 		default:
@@ -1204,7 +1206,7 @@ Result hbc_scan_bindings(HBC *hbc, HBCBindings *out) {
 				break;
 			}
 			u32 values[6];
-			size_t decoded_size = decode_operands (inst, code + pc, size - pc, values);
+			size_t decoded_size = _hbc_decode_operands (inst, code + pc, size - pc, values, NULL);
 			if (!decoded_size) {
 				break;
 			}
@@ -1244,7 +1246,7 @@ Result hbc_scan_bindings(HBC *hbc, HBCBindings *out) {
 				break;
 			}
 			u32 values[6];
-			size_t decoded_size = decode_operands (inst, code + pc, size - pc, values);
+			size_t decoded_size = _hbc_decode_operands (inst, code + pc, size - pc, values, NULL);
 			if (!decoded_size) {
 				break;
 			}
