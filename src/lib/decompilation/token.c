@@ -295,6 +295,10 @@ void _hbc_token_free(HbcToken *tok) {
 }
 
 static Result append_reg(RStrBuf *b, int r) {
+	if (r >= 0 && r < 10) {
+		const char reg[] = { 'r', '0' + r };
+		return HBC_TO_RESULT (r_strbuf_append_n (b, reg, sizeof (reg)));
+	}
 	return HBC_TO_RESULT (r_strbuf_appendf (b, "r%d", r));
 }
 
