@@ -2754,8 +2754,8 @@ static Result forward_substitute(DecompiledFunctionBody *fb, bool *dce, const U3
 		free (field_use);
 		return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "forward_substitute alloc");
 	}
-	for (HbcTokenString *si_iter = R_VEC_START_ITER (&fb->statements); si_iter != R_VEC_END_ITER (&fb->statements); si_iter++) {
-		size_t si = (size_t) (si_iter - R_VEC_START_ITER (&fb->statements));
+	const size_t count = RVecHbcTokenString_length (&fb->statements);
+	for (size_t si = 0; si < count; si++) {
 		if (dce && dce[si]) {
 			continue;
 		}
@@ -2776,8 +2776,7 @@ static Result forward_substitute(DecompiledFunctionBody *fb, bool *dce, const U3
 			}
 		}
 	}
-	for (HbcTokenString *si_iter = R_VEC_START_ITER (&fb->statements); si_iter != R_VEC_END_ITER (&fb->statements); si_iter++) {
-		size_t si = (size_t) (si_iter - R_VEC_START_ITER (&fb->statements));
+	for (size_t si = 0; si < count; si++) {
 		if (dce && dce[si]) {
 			continue;
 		}
@@ -2794,25 +2793,17 @@ static Result forward_substitute(DecompiledFunctionBody *fb, bool *dce, const U3
 			continue;
 		}
 		int rN = ((HbcLeftHandRegToken *)head)->reg_num;
-		if (input_reg == rN || (u32)rN >= cap) {
-			continue; /* `rN = rN` no-op, or out of range */
+		if (input_reg == rN || (u32)rN >= cap || !reads_fw[rN]) {
+			continue;
 		}
 		/* the def must not be a branch target (straight-line into the use) */
 		if (u32set_contains (labels, st->assembly->original_pos)) {
 			continue;
 		}
-		int use_si = -1;
-		int reads = 0;
+		HbcTokenString *use = NULL;
 		bool bail = false;
 		bool contained = false;
-		for (HbcTokenString *sj_iter = R_VEC_START_ITER (&fb->statements); sj_iter != R_VEC_END_ITER (&fb->statements); sj_iter++) {
-			size_t sj = (size_t) (sj_iter - R_VEC_START_ITER (&fb->statements));
-			if (sj <= si) {
-				continue;
-			}
-			if (bail) {
-				break;
-			}
+		for (size_t sj = si + 1; sj < count; sj++) {
 			if (dce && dce[sj]) {
 				continue;
 			}
@@ -2834,15 +2825,12 @@ static Result forward_substitute(DecompiledFunctionBody *fb, bool *dce, const U3
 			}
 			int r = count_rhr (jh, rN);
 			if (r > 0) {
-				if (is_jump) {
-					bail = true; /* don't fold into conditions (loop matching) */
+				if (is_jump || use || r > 1) {
+					bail = true; /* never fold into conditions or multiple reads */
 					break;
 				}
-				reads += r;
-				if (use_si < 0) {
-					use_si = (int)sj;
-				}
-			} else if (use_si < 0) {
+				use = sj_st;
+			} else if (!use) {
 				/* a register copy needs its source unchanged up to the use; a
 				 * getter must not move across a call or property access. */
 				if (input_reg >= 0 && stmt_writes_reg (jh, input_reg)) {
@@ -2867,11 +2855,10 @@ static Result forward_substitute(DecompiledFunctionBody *fb, bool *dce, const U3
 		/* value safety: contained in this block, or read exactly once across the
 		 * whole function with no hidden field reference. */
 		bool safe = contained || (reads_fw[rN] == 1 && !field_use[rN]);
-		if (bail || use_si < 0 || reads != 1 || !safe) {
+		if (bail || !use || !safe) {
 			continue;
 		}
 		/* splice the rhs in place of the single RHR (rN) in the use */
-		HbcTokenString *use = RVecHbcTokenString_at (&fb->statements, use_si);
 		HbcToken *prev = NULL;
 		HbcToken *target = NULL;
 		for (HbcToken *t = use->head; t; prev = t, t = t->next) {
