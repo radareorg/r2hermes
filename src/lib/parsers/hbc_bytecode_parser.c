@@ -302,8 +302,8 @@ Result _hbc_parse_function_bytecode(HBCReader *reader, u32 function_id, ParsedIn
 		instruction.arg5 = operand_values[4];
 		instruction.arg6 = operand_values[5];
 
-		/* Handle special cases like SwitchImm */
-		if (opcode == OP_SwitchImm) {
+		/* The raw opcode for SwitchImm varies by bytecode version. */
+		if (instruction.opcode == OP_SwitchImm) {
 			/* Process jump table similarly to Python implementation but with stronger guards */
 			/* Interpret min/max as signed to avoid unsigned wrap issues */
 			int32_t min_s = (int32_t)instruction.arg4;

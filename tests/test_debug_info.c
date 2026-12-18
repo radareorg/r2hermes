@@ -265,6 +265,24 @@ static int test_literal_addresses(void) {
 	return 0;
 }
 
+static int test_decompile_switch(void) {
+	/* v97 SwitchImm is opcode 143. Case 7 goes to the first return. */
+	u8 code[28] = { 143, 0, 24, 0, 0, 0, 20, 0, 0, 0, 7, 0, 0, 0, 7, 0, 0, 0, 104, 0, 104, 0, 0, 0, 18 };
+	FunctionHeader fn = { .bytecode = code, .bytecodeSizeInBytes = 22, .frameSize = 1 };
+	HBC hbc = { 0 };
+	hbc.reader.header.version = 97;
+	hbc.reader.header.functionCount = 1;
+	hbc.reader.function_headers = &fn;
+	hbc.reader.file_buffer = r_buf_new_with_bytes (code, sizeof (code));
+	CHECK (hbc.reader.file_buffer);
+	char *out = NULL;
+	CHECK (hbc_decomp_fn (&hbc, 0, (HBCDecompOptions){ 0 }, &out).code == RESULT_SUCCESS);
+	CHECK (strstr (out, "case 7: goto loc_00000012;"));
+	free (out);
+	r_unref (hbc.reader.file_buffer);
+	return 0;
+}
+
 static int test_decompile_shared_arrays(void) {
 	/* HBC v96: short and long constructors share the same pool offset.
 	 * The same offset also supplies shorter prefixes. */
@@ -326,5 +344,5 @@ int main(int argc, char **argv) {
 	if (test_small_debug_info (root) || test_empty_debug_info (root) || test_exception_handlers (root) || test_opcode_operand_meanings () || test_function_bytecode_bounds (root) || test_decode_rejects_bad_overflow_string_index () || test_literal_addresses ()) {
 		return 1;
 	}
-	return test_decompile_shared_arrays ();
+	return test_decompile_switch () || test_decompile_shared_arrays ();
 }
