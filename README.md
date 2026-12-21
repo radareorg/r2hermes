@@ -99,6 +99,20 @@ function's bytecode range; `r2hermes-AAAA` additionally runs `aaa` to analyze
 functions and control flow. Addresses follow `io.va`, and the commands preserve
 the current seek and flagspace. Use `r2hermes-A?` for analysis help.
 
+With radare2 ABI 212 or newer, every analysis level labels existing functions
+that have an exact source record at their start. Run `r2hermes-A` again after
+creating functions manually. Inspect a label with `afio` or list it with `aflo`.
+
+- `app` marks JS, JSX, TS or TSX sources matching the global function's file,
+  excluding `.bundle.js` and `.min.js`.
+- `lib` marks dependencies under `node_modules`.
+- `rt` marks Metro's `metro-runtime` package and `hermes:` sources.
+- `sys` marks `node:` sources.
+- `unk` covers missing or inconclusive evidence, including stripped bundles.
+
+Dependency and runtime paths take precedence over the entry filename.
+Existing labels are preserved.
+
 `r2hermes-L` lists the constructor instruction addresses after `xrefs=`.
 Object literal addresses point to their serialized values; their keys or shapes
 can be shared by objects with different values. Pools can also share values, so

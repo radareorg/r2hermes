@@ -36,6 +36,7 @@ static int test_small_debug_info(const char *root) {
 
 	HBCSourceLineArray lines = { 0 };
 	CHECK (hbc_get_source_lines (hbc, &lines).code == RESULT_SUCCESS);
+	CHECK (!hbc->function_flags_ready);
 	CHECK (hbc_has_source_lines (hbc));
 	CHECK (lines.count == 2);
 	CHECK (lines.lines[0].address == 0xb0);

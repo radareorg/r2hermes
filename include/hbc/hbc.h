@@ -277,6 +277,9 @@ HBC_API Result hbc_get_function_info(HBC *hbc, u32 function_id, HBCFunc *out);
 HBC_API Result hbc_get_function_exception_handlers(HBC *hbc, u32 function_id, HBCExceptionHandlerArray *out);
 HBC_API void hbc_free_exception_handlers(HBCExceptionHandlerArray *arr);
 
+/** Get the file offset of a function without decoding bytecode. */
+HBC_API Result hbc_get_function_offset(HBC *hbc, u32 function_id, u32 *out);
+
 /** Get the register-frame size for a function without exposing parser internals. */
 HBC_API Result hbc_get_function_frame_size(HBC *hbc, u32 function_id, u32 *out);
 

@@ -1,0 +1,39 @@
+NAME=Hermes origins use exact function locations and preserve labels
+FILE=bins/hbc/v98-string-switch.hbc
+CMDS=<<EOF
+af @ 0x10000210
+af @ 0x10000346
+af @ 0x10000400
+af @ 0x10000464
+r2hermes-A
+afio @ 0x10000346
+CL+ node_modules/demo/util.js:1 @ 0x10000346
+CL+ node_modules/metro-runtime/main.js:2 @ 0x10000400
+afio sys @ 0x10000464
+r2hermes-A
+afio @ 0x10000210
+afio @ 0x10000346
+afio @ 0x10000400
+afio @ 0x10000464
+EOF
+EXPECT=<<EOF
+unk
+app
+lib
+rt
+sys
+EOF
+RUN
+
+NAME=Hermes physical functions use virtual source locations
+FILE=bins/hbc/bespoke_eval.hbc
+CMDS=<<EOF
+e io.va=false
+af @ 0xb0
+r2hermes-A
+afio @ 0xb0
+EOF
+EXPECT=<<EOF
+app
+EOF
+RUN

@@ -308,6 +308,14 @@ void hbc_free_exception_handlers(HBCExceptionHandlerArray *arr) {
 	}
 }
 
+Result hbc_get_function_offset(HBC *hbc, u32 function_id, u32 *out) {
+	if (!hbc || !out || !hbc->reader.function_headers || function_id >= hbc->reader.header.functionCount) {
+		return ERROR_RESULT (RESULT_ERROR_INVALID_ARGUMENT, "Invalid arguments");
+	}
+	*out = hbc->reader.function_headers[function_id].offset;
+	return SUCCESS_RESULT ();
+}
+
 Result hbc_get_function_frame_size(HBC *hbc, u32 function_id, u32 *out) {
 	if (!hbc || !out || !hbc->reader.function_headers || function_id >= hbc->reader.header.functionCount) {
 		return ERROR_RESULT (RESULT_ERROR_INVALID_ARGUMENT, "Invalid arguments");
@@ -508,11 +516,13 @@ Result hbc_get_source_lines(HBC *hbc, HBCSourceLineArray *out) {
 		if (compact && !read_sleb128 (data, size, &pos, &env)) {
 			PARSE_FAIL ("Invalid source environment");
 		}
-		HBCFunc fi = { 0 };
-		(void)hbc_get_function_info (hbc, (u32)function_id, &fi);
+		u32 offset;
+		if (hbc_get_function_offset (hbc, (u32)function_id, &offset).code != RESULT_SUCCESS) {
+			PARSE_FAIL ("Missing function header");
+		}
 		HBCSourceLine sl = {
 			.function_id = (u32)function_id,
-			.address = fi.offset,
+			.address = offset,
 			.line = (u32)line,
 			.column = (u32)column,
 			.filename = debug_filename_for_source_offset (reader, source_offset, &next_region)
@@ -560,10 +570,10 @@ Result hbc_get_source_lines(HBC *hbc, HBCSourceLineArray *out) {
 			line += ldelta;
 			column += cdelta;
 			statement += sdelta;
-			if (address < 0 || address > UINT32_MAX || (uint64_t)fi.offset + (uint64_t)address > UINT32_MAX || line < 0 || line > UINT32_MAX || column < 0 || column > UINT32_MAX || statement < 0 || statement > UINT32_MAX) {
+			if (address < 0 || address > UINT32_MAX || (uint64_t)offset + (uint64_t)address > UINT32_MAX || line < 0 || line > UINT32_MAX || column < 0 || column > UINT32_MAX || statement < 0 || statement > UINT32_MAX) {
 				PARSE_FAIL ("Source location entry out of range");
 			}
-			sl.address = fi.offset + (u32)address;
+			sl.address = offset + (u32)address;
 			sl.function_address = (u32)address;
 			sl.line = (u32)line;
 			sl.column = (u32)column;
