@@ -448,15 +448,12 @@ static const char *debug_filename_at(HBCReader *reader, u32 index) {
 	return reader->debug_filenames[index];
 }
 
-static const char *debug_filename_for_source_offset(HBCReader *reader, u32 source_offset) {
-	const DebugFileRegion *best = NULL;
-	for (u32 i = 0; i < reader->debug_file_region_count; i++) {
-		const DebugFileRegion *region = &reader->debug_file_regions[i];
-		if (region->from_address <= source_offset && (!best || region->from_address >= best->from_address)) {
-			best = region;
-		}
+// Source records and file regions are both ordered by byte offset.
+static const char *debug_filename_for_source_offset(HBCReader *reader, size_t offset, size_t *next) {
+	while (*next < reader->debug_file_region_count && reader->debug_file_regions[*next].from_address <= offset) {
+		(*next)++;
 	}
-	return best? debug_filename_at (reader, best->filename_id): NULL;
+	return *next? debug_filename_at (reader, reader->debug_file_regions[*next - 1].filename_id): NULL;
 }
 
 static Result append_source_line(HBCSourceLineArray *arr, u32 *cap, const HBCSourceLine *line) {
@@ -494,6 +491,8 @@ Result hbc_get_source_lines(HBC *hbc, HBCSourceLineArray *out) {
 
 	Result res = SUCCESS_RESULT ();
 	u32 cap = 0;
+	const bool compact = reader->header.version >= 98;
+	size_t next_region = 0;
 	size_t pos = 0;
 	while (pos < size) {
 		const size_t source_offset = pos;
@@ -505,6 +504,10 @@ Result hbc_get_source_lines(HBC *hbc, HBCSourceLineArray *out) {
 			PARSE_FAIL ("Source location header out of range");
 		}
 
+		int64_t env = 0;
+		if (compact && !read_sleb128 (data, size, &pos, &env)) {
+			PARSE_FAIL ("Invalid source environment");
+		}
 		HBCFunc fi = { 0 };
 		(void)hbc_get_function_info (hbc, (u32)function_id, &fi);
 		HBCSourceLine sl = {
@@ -512,7 +515,7 @@ Result hbc_get_source_lines(HBC *hbc, HBCSourceLineArray *out) {
 			.address = fi.offset,
 			.line = (u32)line,
 			.column = (u32)column,
-			.filename = debug_filename_for_source_offset (reader, (u32)source_offset)
+			.filename = debug_filename_for_source_offset (reader, source_offset, &next_region)
 		};
 		res = append_source_line (out, &cap, &sl);
 		if (res.code != RESULT_SUCCESS) {
@@ -521,6 +524,7 @@ Result hbc_get_source_lines(HBC *hbc, HBCSourceLineArray *out) {
 
 		int64_t address = 0, statement = 0;
 		for (;;) {
+			const size_t location_offset = pos;
 			int64_t adelta = 0;
 			if (!read_sleb128 (data, size, &pos, &adelta)) {
 				PARSE_FAIL ("Invalid source location address delta");
@@ -528,15 +532,31 @@ Result hbc_get_source_lines(HBC *hbc, HBCSourceLineArray *out) {
 			if (adelta == -1) {
 				break;
 			}
-			int64_t ldelta = 0, cdelta = 0, scope = 0, env = 0, sdelta = 0;
-			if (adelta < 0 || !read_sleb128 (data, size, &pos, &ldelta) || !read_sleb128 (data, size, &pos, &cdelta) || !read_sleb128 (data, size, &pos, &scope) || !read_sleb128 (data, size, &pos, &env)) {
+			int64_t ldelta = 0, cdelta = 0, scope = 0, sdelta = 0;
+			if (adelta < 0 || adelta > UINT32_MAX - address || !read_sleb128 (data, size, &pos, &ldelta)) {
 				PARSE_FAIL ("Invalid source location entry");
 			}
-			if ((ldelta & 1) && !read_sleb128 (data, size, &pos, &sdelta)) {
+			address += adelta;
+			if (compact && !ldelta) {
+				continue;
+			}
+			if ((compact && ! (ldelta & 1)) || !read_sleb128 (data, size, &pos, &cdelta)) {
+				PARSE_FAIL ("Invalid source location column");
+			}
+			if (!compact && (!read_sleb128 (data, size, &pos, &scope) || !read_sleb128 (data, size, &pos, &env))) {
+				PARSE_FAIL ("Invalid source scope");
+			}
+			if ((ldelta & (compact? 2: 1)) && !read_sleb128 (data, size, &pos, &sdelta)) {
 				PARSE_FAIL ("Invalid source location statement delta");
 			}
-			ldelta = (ldelta - (ldelta & 1)) / 2;
-			address += adelta;
+			if (compact && (ldelta & 4) && !read_sleb128 (data, size, &pos, &env)) {
+				PARSE_FAIL ("Invalid source environment delta");
+			}
+			ldelta = compact? (ldelta - (ldelta & 7)) / 8: (ldelta - (ldelta & 1)) / 2;
+			if (cdelta > UINT32_MAX - column || sdelta > UINT32_MAX - statement) {
+				PARSE_FAIL ("Source location delta out of range");
+			}
+			sl.filename = debug_filename_for_source_offset (reader, location_offset, &next_region);
 			line += ldelta;
 			column += cdelta;
 			statement += sdelta;

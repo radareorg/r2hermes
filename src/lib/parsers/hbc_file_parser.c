@@ -1473,10 +1473,9 @@ Result _hbc_reader_read_function_sources(HBCReader *reader) {
 
 /* Size of the on-disk DebugInfoHeader block, in bytes. */
 static u32 debug_info_header_bytes(u32 version) {
-	/* v<91: 5 u32s (filename_count, filename_storage_size, file_region_count,
-	 * scope_desc_data_offset, debug_data_size).
-	 * v>=91: 7 u32s (adds textified_data_offset, string_table_offset). */
-	return (version >= 91? 7u: 5u) * sizeof (u32);
+	return (version >= 98? 4u: version >= 91? 7u
+						: 5u) *
+		sizeof (u32);
 }
 
 /* Read just the DebugInfoHeader fields (no storage blobs, no allocations).
@@ -1506,16 +1505,37 @@ Result _hbc_reader_read_debug_info_header(HBCReader *reader) {
 	reader->debug_info_header.filename_count = r_buf_read_le32 (reader->file_buffer);
 	reader->debug_info_header.filename_storage_size = r_buf_read_le32 (reader->file_buffer);
 	reader->debug_info_header.file_region_count = r_buf_read_le32 (reader->file_buffer);
-	reader->debug_info_header.scope_desc_data_offset = r_buf_read_le32 (reader->file_buffer);
-
-	if (reader->header.version >= 91) {
-		reader->debug_info_header.textified_data_offset = r_buf_read_le32 (reader->file_buffer);
-		reader->debug_info_header.string_table_offset = r_buf_read_le32 (reader->file_buffer);
+	// Normalize missing sections to empty ranges at the end of the data.
+	DebugInfoHeader *header = &reader->debug_info_header;
+	if (reader->header.version < 98) {
+		header->scope_desc_data_offset = r_buf_read_le32 (reader->file_buffer);
+		if (reader->header.version >= 91) {
+			header->textified_data_offset = r_buf_read_le32 (reader->file_buffer);
+			header->string_table_offset = r_buf_read_le32 (reader->file_buffer);
+		}
 	}
-
-	reader->debug_info_header.debug_data_size = r_buf_read_le32 (reader->file_buffer);
-
+	header->debug_data_size = r_buf_read_le32 (reader->file_buffer);
+	if (reader->header.version >= 98) {
+		header->scope_desc_data_offset = header->debug_data_size;
+	}
+	if (reader->header.version < 91 || reader->header.version >= 98) {
+		header->textified_data_offset = header->string_table_offset = header->debug_data_size;
+	}
 	reader->debug_info_header_loaded = true;
+	return SUCCESS_RESULT ();
+}
+
+static Result read_debug_section(HBCReader *reader, u8 **storage, size_t *length, size_t size) {
+	if (size) {
+		*storage = malloc (size);
+		if (!*storage) {
+			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate debug data");
+		}
+		if ((size_t)r_buf_read (reader->file_buffer, *storage, size) != size) {
+			return ERROR_RESULT (RESULT_ERROR_PARSING_FAILED, "Failed to read debug data");
+		}
+	}
+	*length = size;
 	return SUCCESS_RESULT ();
 }
 
@@ -1590,84 +1610,15 @@ Result _hbc_reader_read_debug_info(HBCReader *reader) {
 		reader->debug_file_region_count = reader->debug_info_header.file_region_count;
 	}
 
-	/* Read sources data */
-	if (reader->header.version < 91) {
-		if (reader->debug_info_header.scope_desc_data_offset > reader->debug_info_header.debug_data_size) {
-			return ERROR_RESULT (RESULT_ERROR_INVALID_FORMAT, "Debug info offsets are out of order");
-		}
-		RETURN_IF_ERROR (require_remaining_bytes (reader, reader->debug_info_header.debug_data_size, "Debug data is out of bounds"));
-		size_t sources_data_size = reader->debug_info_header.scope_desc_data_offset;
-		reader->sources_data_storage = (u8 *)malloc (sources_data_size);
-		if (!reader->sources_data_storage) {
-			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate sources data storage");
-		}
-
-		if ((size_t)r_buf_read (reader->file_buffer, reader->sources_data_storage, sources_data_size) != sources_data_size) {
-			return ERROR_RESULT (RESULT_ERROR_PARSING_FAILED, "Failed to read source data");
-		}
-		reader->sources_data_storage_size = sources_data_size;
-
-		size_t scope_desc_data_size = reader->debug_info_header.debug_data_size - reader->debug_info_header.scope_desc_data_offset;
-		reader->scope_desc_data_storage = (u8 *)malloc (scope_desc_data_size);
-		if (!reader->scope_desc_data_storage) {
-			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate scope desc data storage");
-		}
-
-		if ((size_t)r_buf_read (reader->file_buffer, reader->scope_desc_data_storage, scope_desc_data_size) != scope_desc_data_size) {
-			return ERROR_RESULT (RESULT_ERROR_PARSING_FAILED, "Failed to read scope data");
-		}
-		reader->scope_desc_data_storage_size = scope_desc_data_size;
-	} else {
-		if (reader->debug_info_header.scope_desc_data_offset > reader->debug_info_header.textified_data_offset ||
-			reader->debug_info_header.textified_data_offset > reader->debug_info_header.string_table_offset ||
-			reader->debug_info_header.string_table_offset > reader->debug_info_header.debug_data_size) {
-			return ERROR_RESULT (RESULT_ERROR_INVALID_FORMAT, "Debug info offsets are out of order");
-		}
-		RETURN_IF_ERROR (require_remaining_bytes (reader, reader->debug_info_header.debug_data_size, "Debug data is out of bounds"));
-		size_t sources_data_size = reader->debug_info_header.scope_desc_data_offset;
-		reader->sources_data_storage = (u8 *)malloc (sources_data_size);
-		if (!reader->sources_data_storage) {
-			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate sources data storage");
-		}
-
-		if ((size_t)r_buf_read (reader->file_buffer, reader->sources_data_storage, sources_data_size) != sources_data_size) {
-			return ERROR_RESULT (RESULT_ERROR_PARSING_FAILED, "Failed to read source data");
-		}
-		reader->sources_data_storage_size = sources_data_size;
-
-		size_t scope_desc_data_size = reader->debug_info_header.textified_data_offset - reader->debug_info_header.scope_desc_data_offset;
-		reader->scope_desc_data_storage = (u8 *)malloc (scope_desc_data_size);
-		if (!reader->scope_desc_data_storage) {
-			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate scope desc data storage");
-		}
-
-		if ((size_t)r_buf_read (reader->file_buffer, reader->scope_desc_data_storage, scope_desc_data_size) != scope_desc_data_size) {
-			return ERROR_RESULT (RESULT_ERROR_PARSING_FAILED, "Failed to read scope data");
-		}
-		reader->scope_desc_data_storage_size = scope_desc_data_size;
-
-		size_t textified_data_size = reader->debug_info_header.string_table_offset - reader->debug_info_header.textified_data_offset;
-		reader->textified_data_storage = (u8 *)malloc (textified_data_size);
-		if (!reader->textified_data_storage) {
-			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate textified data storage");
-		}
-
-		if ((size_t)r_buf_read (reader->file_buffer, reader->textified_data_storage, textified_data_size) != textified_data_size) {
-			return ERROR_RESULT (RESULT_ERROR_PARSING_FAILED, "Failed to read textified data");
-		}
-		reader->textified_data_storage_size = textified_data_size;
-
-		size_t string_table_size = reader->debug_info_header.debug_data_size - reader->debug_info_header.string_table_offset;
-		reader->string_table_storage = (u8 *)malloc (string_table_size);
-		if (!reader->string_table_storage) {
-			return ERROR_RESULT (RESULT_ERROR_MEMORY_ALLOCATION, "Failed to allocate string table storage");
-		}
-
-		if ((size_t)r_buf_read (reader->file_buffer, reader->string_table_storage, string_table_size) != string_table_size) {
-			return ERROR_RESULT (RESULT_ERROR_PARSING_FAILED, "Failed to read string table data");
-		}
-		reader->string_table_storage_size = string_table_size;
+	const DebugInfoHeader *h = &reader->debug_info_header;
+	if (h->scope_desc_data_offset > h->textified_data_offset || h->textified_data_offset > h->string_table_offset || h->string_table_offset > h->debug_data_size) {
+		return ERROR_RESULT (RESULT_ERROR_INVALID_FORMAT, "Debug info offsets are out of order");
 	}
+	RETURN_IF_ERROR (require_remaining_bytes (reader, h->debug_data_size, "Debug data is out of bounds"));
+	RETURN_IF_ERROR (read_debug_section (reader, &reader->sources_data_storage, &reader->sources_data_storage_size, h->scope_desc_data_offset));
+	RETURN_IF_ERROR (read_debug_section (reader, &reader->scope_desc_data_storage, &reader->scope_desc_data_storage_size, h->textified_data_offset - h->scope_desc_data_offset));
+	RETURN_IF_ERROR (read_debug_section (reader, &reader->textified_data_storage, &reader->textified_data_storage_size, h->string_table_offset - h->textified_data_offset));
+	RETURN_IF_ERROR (read_debug_section (reader, &reader->string_table_storage, &reader->string_table_storage_size, h->debug_data_size - h->string_table_offset));
 
 	reader->debug_info_loaded = true;
 	return SUCCESS_RESULT ();

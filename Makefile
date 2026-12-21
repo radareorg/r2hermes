@@ -94,6 +94,9 @@ $(TEST_BIN): $(STATIC_LIB) $(TEST_SRC) | $(shell mkdir -p $(BIN_DIR))
 
 test: $(BIN_FILE) $(TEST_BIN)
 	$(TEST_BIN)
+	$(BIN_FILE) sl test/bins/hbc/v98-string-switch.hbc | grep -q '0x0000046a f=3 +0x6 v98-string-switch.js:36:10 stmt=0'
+	$(BIN_FILE) sl test/bins/hbc/v99-try-catch.hbc | grep -q '0x00000521 f=5 +0x72 v99-try-catch.js:31:26 stmt=0'
+	$(BIN_FILE) h test/bins/hbc/v99-builtin-is.hbc | grep -q 'Source Locations: 0 bytes'
 	$(BIN_FILE) sl test/bins/hbc/bespoke_eval.hbc | grep -q '0x000000b4 f=0 +0x4 yes.js:1:5 stmt=0'
 	$(BIN_FILE) eval test/bins/hbc/bespoke_eval.hbc | grep -q '0x000000b4 f=0 +0x4 func=0x000000b0 strict=false name=global'
 	$(BIN_FILE) eval -q test/bins/hbc/bespoke_eval.hbc | grep -q '^0x000000b4$$'
