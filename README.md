@@ -188,3 +188,14 @@ literal at its use site.
 ## License
 
 This project is licensed under the BSD license.
+
+### Metro module boundaries
+
+On radare2 ABI 213 or newer, run `r2hermes-A` after creating functions
+and inspect `afim` or the `module` field in `afij`. The plugin recognizes
+the contiguous global `__d(factory, numericId, dependencies)` registration
+sequence and follows unique lexical closure parents. It does not propagate
+ownership through calls. A Metro ID such as `metro:0` is local to one bundle
+and says nothing about app or library origin. Other registration layouts
+may be missed. If no Metro ID is available, the plugin uses an exact source
+filename when available. Existing ownership takes precedence.

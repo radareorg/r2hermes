@@ -273,6 +273,9 @@ HBC_API Result hbc_get_header(HBC *hbc, HBCHeader *out);
  */
 HBC_API Result hbc_get_function_info(HBC *hbc, u32 function_id, HBCFunc *out);
 
+/** Return a Metro module ID only for a registered factory or its unique lexical descendants. */
+HBC_API bool hbc_get_metro_module(HBC *hbc, u32 function_id, u32 *out);
+
 /** Get a copy of the exception handlers for one function. */
 HBC_API Result hbc_get_function_exception_handlers(HBC *hbc, u32 function_id, HBCExceptionHandlerArray *out);
 HBC_API void hbc_free_exception_handlers(HBCExceptionHandlerArray *arr);

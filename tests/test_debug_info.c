@@ -73,6 +73,35 @@ static int test_empty_debug_info(const char *root) {
 	HBCSourceLineArray lines = { 0 };
 	CHECK (hbc_get_source_lines (hbc, &lines).code == RESULT_SUCCESS);
 	CHECK (lines.count == 0);
+	u32 id;
+	CHECK (!hbc_get_metro_module (hbc, 0, &id));
+	CHECK (!hbc_get_metro_module (hbc, 73, &id));
+	CHECK (hbc_get_metro_module (hbc, 74, &id) && id == 0);
+	CHECK (hbc_get_metro_module (hbc, 75, &id) && id == 0);
+	CHECK (hbc_get_metro_module (hbc, 78, &id) && id == 1);
+	CHECK (hbc_get_metro_module (hbc, 5387, &id) && id == 543);
+	bool seen[544] = { 0 };
+	u32 assigned = 0, distinct = 0;
+	for (u32 i = 0; i < hbc_function_count (hbc); i++) {
+		if (hbc_get_metro_module (hbc, i, &id)) {
+			CHECK (id < R_ARRAY_SIZE (seen));
+			assigned++;
+			if (!seen[id]) {
+				seen[id] = true;
+				distinct++;
+			}
+		}
+	}
+	printf ("Metro: %u modules, %u owned functions\n", distinct, assigned);
+	CHECK (distinct == R_ARRAY_SIZE (seen));
+	hbc_close (hbc);
+	CHECK (hbc_open (path, &hbc).code == RESULT_SUCCESS);
+	CHECK (hbc->reader.header.stringCount > 45 && !strcmp (hbc->reader.strings[45], "__d"));
+	char *saved = hbc->reader.strings[45];
+	hbc->reader.strings[45] = "__other";
+	CHECK (!hbc_get_metro_module (hbc, 74, &id));
+	CHECK (!hbc_get_metro_module (hbc, 75, &id));
+	hbc->reader.strings[45] = saved;
 
 	hbc_free_source_lines (&lines);
 	hbc_close (hbc);

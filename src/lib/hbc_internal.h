@@ -34,6 +34,7 @@ struct HBC {
 	const char **strings;
 	u32 function_count;
 	u32 *function_flags;
+	u32 *metro_modules; // module ID plus one, zero if unassigned
 	bool function_flags_ready;
 	HBCLiteralCache lit_cache;
 };

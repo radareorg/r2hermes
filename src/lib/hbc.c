@@ -135,6 +135,7 @@ void hbc_close(HBC *hbc) {
 	}
 	hbc_literals_reset (hbc);
 	free (hbc->function_flags);
+	free (hbc->metro_modules);
 	_hbc_reader_cleanup (&hbc->reader);
 	free (hbc);
 }
@@ -166,6 +167,69 @@ static void add_function_edge(RVecHBCFunctionEdge *edges, u32 source, u32 target
 	RVecHBCFunctionEdge_push_back (edges, &edge);
 }
 
+// Match one uninterrupted __d (factory, id, dependencies) registration.
+typedef struct {
+	u32 step, callee, factory, function, number, id, array;
+} MetroCall;
+
+static void metro_instruction(HBC *hbc, MetroCall *call, u8 op, const u32 *v) {
+	if (op == OP_TryGetById || op == OP_TryGetByIdLong) {
+		const char *name = NULL;
+		hbc_get_string (hbc, v[3], &name);
+		call->step = name && !strcmp (name, "__d")? 1: 0;
+		call->callee = v[0];
+		return;
+	}
+	if (call->step == 1 && (op == OP_CreateClosure || op == OP_CreateClosureLongIndex) &&
+		v[0] != call->callee && v[2] < hbc->reader.header.functionCount && v[2] != hbc->reader.header.globalCodeIndex) {
+		call->factory = v[0];
+		call->function = v[2];
+		call->step++;
+	} else if (call->step == 2 && (op == OP_LoadConstZero || op == OP_LoadConstUInt8 || op == OP_LoadConstInt) &&
+		v[0] != call->callee && v[0] != call->factory) {
+		call->number = v[0];
+		call->id = op == OP_LoadConstZero? 0: v[1];
+		call->step++;
+	} else if (call->step == 3 && (op == OP_NewArray || op == OP_NewArrayWithBuffer || op == OP_NewArrayWithBufferLong) &&
+		v[0] != call->callee && v[0] != call->factory && v[0] != call->number) {
+		call->array = v[0];
+		call->step++;
+	} else {
+		if (call->step == 4 && op == OP_Call4 && v[1] == call->callee && v[3] == call->factory &&
+			v[4] == call->number && v[5] == call->array && call->id <= INT32_MAX) {
+			if (!hbc->metro_modules) {
+				hbc->metro_modules = calloc (hbc->reader.header.functionCount, sizeof (u32));
+			}
+			if (hbc->metro_modules) {
+				u32 *slot = &hbc->metro_modules[call->function];
+				*slot = *slot && *slot != call->id + 1? UINT32_MAX: call->id + 1;
+			}
+		}
+		call->step = 0;
+	}
+}
+
+// Consume each parent link once. Clearing a visited link also stops cycles.
+static void inherit_modules(u32 *modules, u32 *parents, u32 count) {
+	u32 *path = calloc (count, sizeof (u32));
+	if (!path) {
+		return;
+	}
+	for (u32 i = 0; i < count; i++) {
+		u32 at = i, depth = 0;
+		while (!modules[at] && parents[at] && parents[at] != UINT32_MAX) {
+			path[depth++] = at;
+			u32 next = parents[at] - 1;
+			parents[at] = 0;
+			at = next;
+		}
+		while (depth) {
+			modules[path[--depth]] = modules[at];
+		}
+	}
+	free (path);
+}
+
 static void hbc_ensure_function_flags(HBC *hbc) {
 	if (!hbc || hbc->function_flags_ready) {
 		return;
@@ -180,6 +244,8 @@ static void hbc_ensure_function_flags(HBC *hbc) {
 		return;
 	}
 
+	u32 *parents = calloc (count, sizeof (u32));
+	MetroCall call = { 0 };
 	RVecHBCFunctionEdge edges;
 	RVecHBCFunctionEdge_init (&edges);
 	const HBCISA isa = hbc_isa_getv (hbc->reader.header.version);
@@ -196,7 +262,11 @@ static void hbc_ensure_function_flags(HBC *hbc) {
 			if (!insn || !insn->name || !insn->binary_size || insn->binary_size > size - pc) {
 				break;
 			}
-			if (insn->operands[2].operand_meaning != OPERAND_MEANING_FUNCTION_ID) {
+			const u8 op = opcodes[opcode];
+			const bool reference = insn->operands[2].operand_meaning == OPERAND_MEANING_FUNCTION_ID;
+			const bool registration = function_id == hbc->reader.header.globalCodeIndex &&
+				(call.step || op == OP_TryGetById || op == OP_TryGetByIdLong);
+			if (!reference && !registration) {
 				pc += insn->binary_size;
 				continue;
 			}
@@ -205,11 +275,20 @@ static void hbc_ensure_function_flags(HBC *hbc) {
 				break;
 			}
 			pc += insn->binary_size;
+			if (registration) {
+				metro_instruction (hbc, &call, op, values);
+			}
+			if (!reference) {
+				continue;
+			}
 			const u32 target = values[2];
 			if (target >= count) {
 				continue;
 			}
-			const u8 op = opcodes[opcode];
+			if (parents && ((op >= OP_CreateClosure && op <= OP_CreateAsyncClosureLongIndex) || op == OP_CreateGenerator || op == OP_CreateGeneratorLongIndex)) {
+				u32 *parent = &parents[target];
+				*parent = *parent && *parent != function_id + 1? UINT32_MAX: function_id + 1;
+			}
 			if (op == OP_CreateAsyncClosure || op == OP_CreateAsyncClosureLongIndex) {
 				hbc->function_flags[target] |= HBC_FUNCTION_ASYNC;
 			} else if (op == OP_CreateGeneratorClosure || op == OP_CreateGeneratorClosureLongIndex) {
@@ -223,6 +302,10 @@ static void hbc_ensure_function_flags(HBC *hbc) {
 		}
 	}
 
+	if (hbc->metro_modules && parents) {
+		inherit_modules (hbc->metro_modules, parents, count);
+	}
+	free (parents);
 	bool changed;
 	do {
 		changed = false;
@@ -241,6 +324,19 @@ static void hbc_ensure_function_flags(HBC *hbc) {
 		}
 	}
 	RVecHBCFunctionEdge_fini (&edges);
+}
+
+bool hbc_get_metro_module(HBC *hbc, u32 function_id, u32 *out) {
+	if (!hbc || !out || function_id >= hbc_function_count (hbc)) {
+		return false;
+	}
+	hbc_ensure_function_flags (hbc);
+	const u32 module = hbc->metro_modules? hbc->metro_modules[function_id]: 0;
+	if (!module || module == UINT32_MAX) {
+		return false;
+	}
+	*out = module - 1;
+	return true;
 }
 
 static const char *function_name(const HBCReader *reader, const FunctionHeader *fh) {

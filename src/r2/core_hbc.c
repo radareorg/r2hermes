@@ -1230,7 +1230,7 @@ static RAnalFcnOrigin source_origin(const char *file, const char *entry) {
 static void classify_functions(RCore *core, HBC *hbc, bool va) {
 	RBinFile *bf = r_bin_cur (core->bin);
 	HBCHeader header;
-	if (!bf || !bf->addrline.used || r_list_empty (core->anal->fcns) || hbc_get_header (hbc, &header).code != RESULT_SUCCESS) {
+	if (!bf || r_list_empty (core->anal->fcns) || hbc_get_header (hbc, &header).code != RESULT_SUCCESS) {
 		return;
 	}
 	u32 offset;
@@ -1242,12 +1242,26 @@ static void classify_functions(RCore *core, HBC *hbc, bool va) {
 			continue;
 		}
 		RAnalFunction *f = r_anal_get_function_at (core->anal, (va? HBC_VADDR_BASE: 0) + offset);
-		if (f && !f->origin) {
-			const char *file = function_source_file (core->bin, offset);
-			if (file) {
-				f->origin = source_origin (file, entry);
+		if (!f) {
+			continue;
+		}
+		const char *file = bf->addrline.used? function_source_file (core->bin, offset): NULL;
+		if (file && !f->origin) {
+			f->origin = source_origin (file, entry);
+		}
+#if R2_ABIVERSION >= 213
+		if (!f->module && !f->object) {
+			u32 id;
+			char module[32];
+			if (hbc_get_metro_module (hbc, i, &id)) {
+				snprintf (module, sizeof (module), "metro:%u", id);
+				file = module;
+			}
+			if (R_STR_ISNOTEMPTY (file)) {
+				r_anal_function_set_owner (f, file, NULL);
 			}
 		}
+#endif
 	}
 }
 #endif

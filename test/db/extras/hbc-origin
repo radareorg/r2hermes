@@ -37,3 +37,27 @@ EXPECT=<<EOF
 app
 EOF
 RUN
+
+NAME=Stripped Metro factories and closures have module IDs independent of origin
+FILE=bins/hbc/index.android.bundle
+CMDS=<<EOF
+af @ 0x1003ffe8
+af @ 0x1004008d
+af @ 0x1004020c
+r2hermes-A
+afim @ 0x1003ffe8
+afim @ 0x1004008d
+afim @ 0x1004020c
+afio @ 0x1003ffe8
+afim manual @ 0x1004008d
+r2hermes-A
+afim @ 0x1004008d
+EOF
+EXPECT=<<EOF
+metro:0
+metro:0
+metro:1
+unk
+manual
+EOF
+RUN
